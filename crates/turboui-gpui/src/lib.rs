@@ -276,6 +276,14 @@ impl<S: 'static> Render for SceneView<S> {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
                 let k = &ev.keystroke;
+                // Ctrl/Cmd+V pastes the clipboard's text (one line: line breaks become spaces) as ordinary typing
+                if k.key == "v" && (k.modifiers.control || k.modifiers.platform) {
+                    if let Some(clip) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                        let text = clip.replace(['\r', '\n'], " ");
+                        this.send(Event::Key { key: "paste".into(), text: Some(text), ctrl: false, shift: false, alt: false }, cx);
+                    }
+                    return;
+                }
                 let text = k.key_char.clone().filter(|t| !t.is_empty() && !k.modifiers.control && !k.modifiers.platform);
                 this.send(Event::Key { key: k.key.clone(), text, ctrl: k.modifiers.control || k.modifiers.platform, shift: k.modifiers.shift, alt: k.modifiers.alt }, cx);
             }))
