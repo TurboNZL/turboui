@@ -132,3 +132,21 @@ fn controls_and_clipping_agree() {
 fn dialog_over_glass_agrees() {
     agree_with("macos-dark/liquid", |t, _| screen::controls(t, 0.0, true), 760.0, 520.0, 4.0);
 }
+
+/// A glass dialog caught half way through opening: faded, smaller, lower. GPUI fades the finished glass picture and
+/// the reference fades while drawing; they must agree (this is what keeps a fade from needing the glass made again).
+#[test]
+fn half_open_dialog_over_glass_agrees() {
+    agree_with(
+        "macos-dark/liquid",
+        |t, _| {
+            use turboui_core::{button, col, dialog_at, label, ButtonKind};
+            let body = label("Delete this server and its worlds?").size(14.0).color(t.role("text"));
+            let buttons = vec![button(t, "no", "Cancel", ButtonKind::Normal, false, true), button(t, "yes", "Delete", ButtonKind::Danger, 0.5_f32, true)];
+            col().child(screen::controls(t, 0.0, false).grow(1.0)).child(dialog_at(t, "Delete server", body, buttons, 360.0, 0.5))
+        },
+        760.0,
+        520.0,
+        4.0,
+    );
+}

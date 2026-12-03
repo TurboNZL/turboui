@@ -41,7 +41,7 @@ pub fn render(scene: &Scene, background: Color, m: &Measurer) -> Pixmap {
 
 /// Draws the first `upto` items of `scene` at `scale` device pixels per logical pixel.
 pub fn render_scaled(scene: &Scene, background: Color, m: &Measurer, scale: f32, upto: usize) -> Pixmap {
-    render_impl(scene, background, m, scale, upto, 0.0, 0.0, (scene.width * scale).round() as u32, (scene.height * scale).round() as u32)
+    render_impl(scene, background, m, scale, upto, 0.0, 0.0, (scene.width * scale).round() as u32, (scene.height * scale).round() as u32, true)
 }
 
 /// Logical bounding box `(x, y, w, h)` of an item (shadows excluded).
@@ -59,7 +59,9 @@ pub fn bbox(it: &DrawItem) -> (f32, f32, f32, f32) {
 }
 
 /// Draws the part of the scene inside the logical box starting at `(rx, ry)`, as a `pw` x `ph` device-pixel picture.
-fn render_impl(scene: &Scene, background: Color, m: &Measurer, s: f32, upto: usize, rx: f32, ry: f32, pw: u32, ph: u32) -> Pixmap {
+/// With `fade_pictures` false, ambient light and glass are drawn at full strength whatever their fade (for a backdrop
+/// that stands in for the settled look; the caller fades the finished picture).
+fn render_impl(scene: &Scene, background: Color, m: &Measurer, s: f32, upto: usize, rx: f32, ry: f32, pw: u32, ph: u32, fade_pictures: bool) -> Pixmap {
     let mut pm = Pixmap::new(pw.max(1), ph.max(1)).expect("non-empty scene");
     pm.fill(sk(background));
     let (rw, rh) = (pw as f32 / s, ph as f32 / s);
@@ -141,7 +143,7 @@ fn render_impl(scene: &Scene, background: Color, m: &Measurer, s: f32, upto: usi
                     pm.fill_path(&p, &paint, FillRule::Winding, Transform::identity(), mask.as_ref());
                 }
             }
-            DrawItem::Radials { x, y, w, h, list } => {
+            DrawItem::Radials { x, y, w, h, list, opacity } => {
                 // only the part of the box that falls inside this picture
                 let (wd, hd) = ((w * s).round() as i64, (h * s).round() as i64);
                 let (ox, oy) = (((x - rx) * s).round() as i64, ((y - ry) * s).round() as i64);
@@ -149,16 +151,22 @@ fn render_impl(scene: &Scene, background: Color, m: &Measurer, s: f32, upto: usi
                 let (sx1, sy1) = (wd.min(pw as i64 - ox), hd.min(ph as i64 - oy));
                 if sx1 > sx0 && sy1 > sy0 {
                     let (cw, ch) = ((sx1 - sx0) as u32, (sy1 - sy0) as u32);
-                    let rgba = turboui_core::paint_radials_rect(wd as u32, hd as u32, list, sx0 as u32, sy0 as u32, cw, ch);
+                    let mut rgba = turboui_core::paint_radials_rect(wd as u32, hd as u32, list, sx0 as u32, sy0 as u32, cw, ch);
+                    if fade_pictures && *opacity < 1.0 {
+                        for px in rgba.chunks_exact_mut(4) {
+                            px[3] = (px[3] as f32 * opacity.clamp(0.0, 1.0)).round() as u8;
+                        }
+                    }
                     glass::composite(&mut pm, (ox + sx0) as i32, (oy + sy0) as i32, cw, ch, &rgba, clip);
                 }
             }
-            DrawItem::Glass { x, y, w, h, radius, glass, opacity } => {
+            DrawItem::Glass { x, y, w, h, radius, glass, opacity, .. } => {
                 let (x, y) = (x - rx, y - ry);
+                let opacity = if fade_pictures { *opacity } else { 1.0 };
                 let mut patch = glass::patch(&pm, x, y, *w, *h, *radius, glass, s);
-                fade_patch(&mut patch, *opacity);
+                fade_patch(&mut patch, opacity);
                 let mut glass = glass.clone();
-                glass.shadow = glass.shadow.faded(*opacity);
+                glass.shadow = glass.shadow.faded(opacity);
                 let glass = &glass;
                 glass::shadow(&mut pm, x, y, *w, *h, *radius, glass, s, clip);
                 glass::composite(&mut pm, patch.x, patch.y, patch.w, patch.h, &patch.rgba, clip);
@@ -183,12 +191,20 @@ fn render_impl(scene: &Scene, background: Color, m: &Measurer, s: f32, upto: usi
 /// everything that comes before it. Used by backends that cannot blur or bend what is behind a surface.
 /// Only the part of the scene under the glass is drawn, so this is much cheaper than a full render.
 pub fn glass_patch(scene: &Scene, index: usize, background: Color, m: &Measurer, scale: f32) -> glass::Patch {
-    let DrawItem::Glass { x, y, w, h, radius, glass, opacity } = &scene.items[index] else { panic!("item {index} is not glass") };
+    glass_patch_at(scene, index, background, m, scale, true)
+}
+
+/// Like [`glass_patch`]. With `fade` false the picture is made fully opaque, for backends that fade pictures themselves
+/// (so a fade does not need the glass to be made again).
+pub fn glass_patch_at(scene: &Scene, index: usize, background: Color, m: &Measurer, scale: f32, fade: bool) -> glass::Patch {
+    let DrawItem::Glass { x, y, w, h, radius, glass, opacity, .. } = &scene.items[index] else { panic!("item {index} is not glass") };
     let (rx, ry) = (x.floor(), y.floor());
     let (pw, ph) = (((x + w).ceil() - rx) * scale, ((y + h).ceil() - ry) * scale);
-    let backdrop = render_impl(scene, background, m, scale, index, rx, ry, pw.round() as u32, ph.round() as u32);
+    let backdrop = render_impl(scene, background, m, scale, index, rx, ry, pw.round() as u32, ph.round() as u32, fade);
     let mut patch = glass::patch(&backdrop, x - rx, y - ry, *w, *h, *radius, glass, scale);
-    fade_patch(&mut patch, *opacity);
+    if fade {
+        fade_patch(&mut patch, *opacity);
+    }
     patch
 }
 

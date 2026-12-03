@@ -58,10 +58,13 @@ fn item_to_element(it: &DrawItem, image: Option<&Arc<RenderImage>>, ox: f32, oy:
                 None
             };
             let pic = picture(*x - ox, *y - oy, *w, *h, img);
-            match glass_shadow {
-                Some(s) => div().child(s).child(pic).into_any_element(),
-                None => pic,
-            }
+            // the glass picture is made fully opaque and faded here, so fading a surface never means making it again
+            let fade = match it { DrawItem::Glass { opacity, .. } | DrawItem::Radials { opacity, .. } => *opacity, _ => 1.0 };
+            let holder = match glass_shadow {
+                Some(s) => div().child(s).child(pic),
+                None => div().child(pic),
+            };
+            if fade < 1.0 { holder.opacity(fade).into_any_element() } else { holder.into_any_element() }
         }
         DrawItem::Rect { x, y, w, h, bg, radius, border } => {
             let mut d = div().absolute().left(px(*x - ox)).top(px(*y - oy)).w(px(*w)).h(px(*h)).rounded(px(*radius));
@@ -130,13 +133,23 @@ struct Cached {
 /// What a glass or ambient picture depends on: the item itself and every earlier item that overlaps it.
 fn picture_key(scene: &Scene, i: usize) -> Vec<DrawItem> {
     let it = &scene.items[i];
-    let mut key = vec![it.clone()];
+    // a fade does not change the picture (it is applied when painting)
+    let mut own = it.clone();
+    if let DrawItem::Glass { opacity, .. } | DrawItem::Radials { opacity, .. } = &mut own {
+        *opacity = 1.0;
+    }
+    let mut key = vec![own];
     if matches!(it, DrawItem::Glass { .. }) {
         let (x, y, w, h) = turboui_raster::bbox(it);
         for earlier in &scene.items[..i] {
             let (ex, ey, ew, eh) = turboui_raster::bbox(earlier);
             if ex < x + w && ex + ew > x && ey < y + h && ey + eh > y {
-                key.push(earlier.clone());
+                // ambient light and glass under this glass count at full strength (their fade is applied when painting)
+                let mut e = earlier.clone();
+                if let DrawItem::Glass { opacity, .. } | DrawItem::Radials { opacity, .. } = &mut e {
+                    *opacity = 1.0;
+                }
+                key.push(e);
             }
         }
     }
@@ -187,8 +200,11 @@ impl<S: 'static> Render for SceneView<S> {
                 continue;
             }
             let img = match it {
-                DrawItem::Glass { .. } => {
-                    let p = turboui_raster::glass_patch(&scene, i, Color::rgb(0), &self.measurer, scale);
+                DrawItem::Glass { moving, .. } => {
+                    // while a surface is moving or growing, make its glass at half resolution (a quarter of the work);
+                    // the picture is stretched to fit, and the sharp one comes back once it stops
+                    let quality = if *moving { 0.5 } else { 1.0 };
+                    let p = turboui_raster::glass_patch_at(&scene, i, Color::rgb(0), &self.measurer, scale * quality, false);
                     to_image(p.w, p.h, &p.rgba)
                 }
                 DrawItem::Radials { w, h, list, .. } => {

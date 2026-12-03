@@ -9,9 +9,11 @@ pub enum DrawItem {
     Rect { x: f32, y: f32, w: f32, h: f32, bg: Option<Color>, radius: f32, border: Option<(f32, Color)> },
     Text { x: f32, y: f32, w: f32, h: f32, text: String, size: f32, color: Color, font: Font, baseline: f32, line_height: f32 },
     /// Soft round colour patches inside a box (ambient background light).
-    Radials { x: f32, y: f32, w: f32, h: f32, list: Vec<crate::style::Radial> },
+    Radials { x: f32, y: f32, w: f32, h: f32, list: Vec<crate::style::Radial>, opacity: f32 },
     /// A glass surface (see [`crate::Glass`]); replaces the box's plain fill.
-    Glass { x: f32, y: f32, w: f32, h: f32, radius: f32, glass: crate::style::Glass, opacity: f32 },
+    Glass { x: f32, y: f32, w: f32, h: f32, radius: f32, glass: crate::style::Glass, opacity: f32,
+        /// Some ancestor (or this box) is being moved or scaled right now: a backend may draw the glass at lower quality until it stops.
+        moving: bool },
     /// Everything until the matching `EndClip` is cut off at this box.
     Clip { x: f32, y: f32, w: f32, h: f32 },
     EndClip,
@@ -120,10 +122,11 @@ struct Xf {
     tx: f32,
     ty: f32,
     opacity: f32,
+    moving: bool,
 }
 
 impl Xf {
-    const ID: Xf = Xf { s: 1.0, tx: 0.0, ty: 0.0, opacity: 1.0 };
+    const ID: Xf = Xf { s: 1.0, tx: 0.0, ty: 0.0, opacity: 1.0, moving: false };
     fn rect(&self, x: f32, y: f32, w: f32, h: f32) -> (f32, f32, f32, f32) {
         (x * self.s + self.tx, y * self.s + self.ty, w * self.s, h * self.s)
     }
@@ -142,7 +145,7 @@ impl Xf {
         // local map: p -> s*p + (c*(1-s) + d), then the parent's map
         let k = s.scale;
         let (lx, ly) = (cx * (1.0 - k) + s.translate.0, cy * (1.0 - k) + s.translate.1);
-        Xf { s: self.s * k, tx: self.s * lx + self.tx, ty: self.s * ly + self.ty, opacity }
+        Xf { s: self.s * k, tx: self.s * lx + self.tx, ty: self.s * ly + self.ty, opacity, moving: true }
     }
 }
 
@@ -203,7 +206,7 @@ fn collect(tree: &t::TaffyTree<()>, id: t::NodeId, n: &Node, ox: f32, oy: f32, p
         }
         Kind::Box => {
             if let Some(g) = &s.glass {
-                c.out.push(DrawItem::Glass { x: mx, y: my, w: mw, h: mh, radius: s.radius * xf.s, glass: g.clone(), opacity: xf.opacity });
+                c.out.push(DrawItem::Glass { x: mx, y: my, w: mw, h: mh, radius: s.radius * xf.s, glass: g.clone(), opacity: xf.opacity, moving: xf.moving });
             } else if s.bg.is_some() || s.border.is_some() {
                 c.out.push(DrawItem::Rect {
                     x: mx, y: my, w: mw, h: mh,
@@ -213,8 +216,8 @@ fn collect(tree: &t::TaffyTree<()>, id: t::NodeId, n: &Node, ox: f32, oy: f32, p
                 });
             }
             if !s.radials.is_empty() {
-                let list = s.radials.iter().map(|r| crate::style::Radial { color: xf.color(r.color), ..r.clone() }).collect();
-                c.out.push(DrawItem::Radials { x: mx, y: my, w: mw, h: mh, list });
+                // the colours stay as they are and the fade rides along, so a backend can fade the finished picture
+                c.out.push(DrawItem::Radials { x: mx, y: my, w: mw, h: mh, list: s.radials.clone(), opacity: xf.opacity });
             }
             let mut child_y = y;
             if s.clip {
