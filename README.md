@@ -10,6 +10,9 @@ You write a screen once, in Rust, using plain building blocks (boxes, text) and 
 | `turboui-core` | Building blocks, themes, layout, text sizes. Knows nothing about any platform | Rust |
 | Backends | Draw what the core laid out | Desktop: Rust + GPUI via [GPUI Kit](https://github.com/longbridge/gpui-kit) (`turboui-gpui`). Reference/test: software (`turboui-raster`). Android, iOS, web: not started |
 
+## Animation
+Every node can be faded, shifted and scaled after layout (`.opacity()`, `.translate()`, `.scale()`; neighbours do not move, children follow, clicks follow). `Animator` holds named values that glide to a target with an easing (`OutCubic`, `InOutCubic`, `OutBack` for a springy pop). The app feeds it the clock once per frame and passes the values to nodes and widgets: `button` takes a hover amount (0 to 1), `switch_at` a slide amount, `dialog_at` an open amount (above 1 overshoots). Backends need nothing extra: the transforms are applied in layout, and a fading glass surface scales the alpha of its finished picture. Tests: transform maths in `layout.rs`, easing in `anim.rs`, a half-open glass dialog golden.
+
 ## Try it
 
 ```bash
@@ -31,7 +34,7 @@ A look is a **palette** (colours) plus a **style** (shapes and materials), the s
 
 Try one: `cargo run -p turboui-demo -- --theme nord/flat --png out.png` (any palette with either style, e.g. `macos-dark/liquid`).
 
-**Liquid Glass here:** translucent surfaces that blur and bend what is behind them (Snell's-law lens at the rim), saturate and tint it, add a diagonal sheen and a rim lit from the top left, on top of soft ambient colour light. The software renderer does it per pixel. GPUI cannot blur what is behind a surface, so the GPUI backend asks the software renderer for the finished glass and paints it as a picture (a surface's picture is redone only when something under it changes, so selecting items elsewhere costs nothing). Not done: colour fringing at the rim, the springy press and open animations, glow under the pointer, the Clear variant, and the window-inactive fade.
+**Liquid Glass here:** translucent surfaces that blur and bend what is behind them (Snell's-law lens at the rim), saturate and tint it, add a diagonal sheen and a rim lit from the top left, on top of soft ambient colour light. The software renderer does it per pixel. GPUI cannot blur what is behind a surface, so the GPUI backend asks the software renderer for the finished glass and paints it as a picture (a surface's picture is redone only when something under it changes, so selecting items elsewhere costs nothing). Not done: colour fringing at the rim, glow under the pointer, the Clear variant, and the window-inactive fade.
 
 ## Status (v0)
 
@@ -41,7 +44,7 @@ The demo (`turboui-demo`) has two Prism-style screens: the server list (toolbar,
 
 Also works: scroll areas that clip their content, overlays (dialogs over a dimmed scrim), hover, wheel and keyboard events (the app gets `Event`s and changes its own state), and a first widget set (buttons, text field with caret, checkbox, switch, progress bar, dialog).
 
-Not yet: text selection and IME in text fields, virtual lists for very long content, bitmap images, text wrapping and ellipsis, animation, accessibility, mobile and web backends. The icons are simple placeholders.
+Not yet: text selection and IME in text fields, virtual lists for very long content, bitmap images, text wrapping and ellipsis, accessibility, mobile and web backends. The icons are simple placeholders.
 
 Verified: layout and the reference renderer (golden tests for seven themed screens). The real GPUI renderer, drawn offscreen with software Vulkan, matches the reference within about 1 out of 255 on average for flat and Liquid Glass screens, light and dark, and a simulated click on a server tile changes the picture exactly as the app state says (tests in `gpui_matches_reference`). That comparison caught a real bug (images were premultiplied twice, which dimmed the ambient light). The live window itself (real mouse, window chrome, glass cost while animating) is only checked by hand on a desktop.
 

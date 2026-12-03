@@ -153,9 +153,13 @@ fn render_impl(scene: &Scene, background: Color, m: &Measurer, s: f32, upto: usi
                     glass::composite(&mut pm, (ox + sx0) as i32, (oy + sy0) as i32, cw, ch, &rgba, clip);
                 }
             }
-            DrawItem::Glass { x, y, w, h, radius, glass } => {
+            DrawItem::Glass { x, y, w, h, radius, glass, opacity } => {
                 let (x, y) = (x - rx, y - ry);
-                let patch = glass::patch(&pm, x, y, *w, *h, *radius, glass, s);
+                let mut patch = glass::patch(&pm, x, y, *w, *h, *radius, glass, s);
+                fade_patch(&mut patch, *opacity);
+                let mut glass = glass.clone();
+                glass.shadow = glass.shadow.faded(*opacity);
+                let glass = &glass;
                 glass::shadow(&mut pm, x, y, *w, *h, *radius, glass, s, clip);
                 glass::composite(&mut pm, patch.x, patch.y, patch.w, patch.h, &patch.rgba, clip);
             }
@@ -179,11 +183,22 @@ fn render_impl(scene: &Scene, background: Color, m: &Measurer, s: f32, upto: usi
 /// everything that comes before it. Used by backends that cannot blur or bend what is behind a surface.
 /// Only the part of the scene under the glass is drawn, so this is much cheaper than a full render.
 pub fn glass_patch(scene: &Scene, index: usize, background: Color, m: &Measurer, scale: f32) -> glass::Patch {
-    let DrawItem::Glass { x, y, w, h, radius, glass } = &scene.items[index] else { panic!("item {index} is not glass") };
+    let DrawItem::Glass { x, y, w, h, radius, glass, opacity } = &scene.items[index] else { panic!("item {index} is not glass") };
     let (rx, ry) = (x.floor(), y.floor());
     let (pw, ph) = (((x + w).ceil() - rx) * scale, ((y + h).ceil() - ry) * scale);
     let backdrop = render_impl(scene, background, m, scale, index, rx, ry, pw.round() as u32, ph.round() as u32);
-    glass::patch(&backdrop, x - rx, y - ry, *w, *h, *radius, glass, scale)
+    let mut patch = glass::patch(&backdrop, x - rx, y - ry, *w, *h, *radius, glass, scale);
+    fade_patch(&mut patch, *opacity);
+    patch
+}
+
+/// Scales a finished glass picture's alpha (for a fading surface).
+fn fade_patch(patch: &mut glass::Patch, opacity: f32) {
+    if opacity < 1.0 {
+        for px in patch.rgba.chunks_exact_mut(4) {
+            px[3] = (px[3] as f32 * opacity.clamp(0.0, 1.0)).round() as u8;
+        }
+    }
 }
 
 fn blend_glyph(pm: &mut Pixmap, cov: &[u8], gw: usize, gh: usize, gx: i32, gy: i32, c: Color, clip: Option<(i32, i32, i32, i32)>) {

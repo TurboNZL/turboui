@@ -39,6 +39,12 @@ impl Color {
         let m = |v: u8| (v as f32 * (1.0 - f)).round() as u8;
         Color { r: m(self.r), g: m(self.g), b: m(self.b), a: self.a }
     }
+    /// Blends from `self` (k = 0) to `other` (k = 1), alpha included.
+    pub fn mix(self, other: Color, k: f32) -> Color {
+        let k = k.clamp(0.0, 1.0);
+        let m = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * k).round() as u8;
+        Color { r: m(self.r, other.r), g: m(self.g, other.g), b: m(self.b, other.b), a: m(self.a, other.a) }
+    }
     /// Same colour with its alpha scaled by `f` (0.0 to 1.0).
     pub fn faded(self, f: f32) -> Color {
         Color { a: (self.a as f32 * f.clamp(0.0, 1.0)).round() as u8, ..self }
@@ -135,6 +141,12 @@ pub struct Style {
     pub overlay: bool,
     /// Margin on the left; `auto` pushes the node to the end of a row.
     pub margin_left_auto: bool,
+    /// 0 (invisible) to 1. Applies to the node and everything inside it. Does not change layout.
+    pub opacity: f32,
+    /// Moves the node and its children by this many pixels after layout (neighbours do not move).
+    pub translate: (f32, f32),
+    /// Scales the node and its children about the node's centre after layout (neighbours do not move).
+    pub scale: f32,
 }
 
 impl Default for Style {
@@ -162,6 +174,9 @@ impl Default for Style {
             scroll: 0.0,
             overlay: false,
             margin_left_auto: false,
+            opacity: 1.0,
+            translate: (0.0, 0.0),
+            scale: 1.0,
         }
     }
 }

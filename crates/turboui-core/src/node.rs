@@ -161,6 +161,21 @@ impl Node {
         self.id = Some(id.into());
         self
     }
+    /// Fades the node and everything inside it (0 to 1). Layout is unchanged.
+    pub fn opacity(mut self, v: f32) -> Self {
+        self.style.opacity = v.clamp(0.0, 1.0);
+        self
+    }
+    /// Shifts the node and its children after layout; neighbours stay where they were.
+    pub fn translate(mut self, x: f32, y: f32) -> Self {
+        self.style.translate = (x, y);
+        self
+    }
+    /// Scales the node and its children about the node's centre; neighbours stay where they were.
+    pub fn scale(mut self, v: f32) -> Self {
+        self.style.scale = v.max(0.0);
+        self
+    }
     pub fn mono(mut self) -> Self {
         self.style.mono = true;
         self

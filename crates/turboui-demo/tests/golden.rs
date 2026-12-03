@@ -12,6 +12,13 @@ fn render(which: &str, look: &str, w: f32, h: f32) -> Vec<u8> {
         "controls" => screen::controls(&theme, 0.0, false),
         "controls-scrolled" => screen::controls(&theme, 120.0, false),
         "dialog" => screen::controls(&theme, 0.0, true),
+        // a dialog caught half way through opening: faded, a bit smaller, lower, glass included
+        "dialog-half" => {
+            use turboui_core::{button, col, dialog_at, label, ButtonKind};
+            let body = label("Delete this server and its worlds?").size(14.0).color(theme.role("text"));
+            let buttons = vec![button(&theme, "no", "Cancel", ButtonKind::Normal, false, true), button(&theme, "yes", "Delete", ButtonKind::Danger, 0.5_f32, true)];
+            col().child(screen::controls(&theme, 0.0, false).grow(1.0)).child(dialog_at(&theme, "Delete server", body, buttons, 360.0, 0.5))
+        }
         _ => unreachable!(),
     };
     let scene = layout(&node, w, h, &m);
@@ -78,4 +85,9 @@ fn controls_scrolled_is_cut_off_at_its_box() {
 #[test]
 fn dialog_on_glass() {
     check("dialog_macos-dark_liquid_760x520.png", "dialog", "macos-dark/liquid", 760.0, 520.0);
+}
+
+#[test]
+fn dialog_half_open_on_glass() {
+    check("dialog-half_macos-dark_liquid_760x520.png", "dialog-half", "macos-dark/liquid", 760.0, 520.0);
 }

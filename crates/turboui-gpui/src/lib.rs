@@ -45,8 +45,8 @@ fn item_to_element(it: &DrawItem, image: Option<&Arc<RenderImage>>, ox: f32, oy:
         DrawItem::Clip { .. } | DrawItem::EndClip => unreachable!("clips are turned into containers by the caller"),
         DrawItem::Radials { x, y, w, h, .. } | DrawItem::Glass { x, y, w, h, .. } => {
             let img = image.expect("pictures are prepared for radials and glass").clone();
-            let glass_shadow = if let DrawItem::Glass { radius, glass, .. } = it {
-                let hsla: Hsla = c(glass.shadow).into();
+            let glass_shadow = if let DrawItem::Glass { radius, glass, opacity, .. } = it {
+                let hsla: Hsla = c(glass.shadow.faded(*opacity)).into();
                 Some(div().absolute().left(px(*x - ox)).top(px(*y - oy)).w(px(*w)).h(px(*h)).rounded(px(*radius)).shadow(vec![BoxShadow {
                     color: hsla,
                     offset: point(px(0.0), px(glass.shadow_dy)),

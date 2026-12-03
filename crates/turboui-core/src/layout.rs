@@ -11,7 +11,7 @@ pub enum DrawItem {
     /// Soft round colour patches inside a box (ambient background light).
     Radials { x: f32, y: f32, w: f32, h: f32, list: Vec<crate::style::Radial> },
     /// A glass surface (see [`crate::Glass`]); replaces the box's plain fill.
-    Glass { x: f32, y: f32, w: f32, h: f32, radius: f32, glass: crate::style::Glass },
+    Glass { x: f32, y: f32, w: f32, h: f32, radius: f32, glass: crate::style::Glass, opacity: f32 },
     /// Everything until the matching `EndClip` is cut off at this box.
     Clip { x: f32, y: f32, w: f32, h: f32 },
     EndClip,
@@ -113,6 +113,39 @@ fn build(tree: &mut t::TaffyTree<()>, n: &Node, m: &Measurer, no_shrink: bool) -
     }
 }
 
+/// What a node inherits from its ancestors: a uniform scale plus shift (applied to final layout positions) and a fade.
+#[derive(Clone, Copy)]
+struct Xf {
+    s: f32,
+    tx: f32,
+    ty: f32,
+    opacity: f32,
+}
+
+impl Xf {
+    const ID: Xf = Xf { s: 1.0, tx: 0.0, ty: 0.0, opacity: 1.0 };
+    fn rect(&self, x: f32, y: f32, w: f32, h: f32) -> (f32, f32, f32, f32) {
+        (x * self.s + self.tx, y * self.s + self.ty, w * self.s, h * self.s)
+    }
+    fn point(&self, x: f32, y: f32) -> (f32, f32) {
+        (x * self.s + self.tx, y * self.s + self.ty)
+    }
+    fn color(&self, c: Color) -> Color {
+        if self.opacity >= 1.0 { c } else { c.faded(self.opacity) }
+    }
+    /// This transform after a node's own scale (about its centre `(cx, cy)`), shift and opacity.
+    fn then_node(&self, s: &crate::style::Style, cx: f32, cy: f32) -> Xf {
+        let opacity = self.opacity * s.opacity;
+        if s.scale == 1.0 && s.translate == (0.0, 0.0) {
+            return Xf { opacity, ..*self };
+        }
+        // local map: p -> s*p + (c*(1-s) + d), then the parent's map
+        let k = s.scale;
+        let (lx, ly) = (cx * (1.0 - k) + s.translate.0, cy * (1.0 - k) + s.translate.1);
+        Xf { s: self.s * k, tx: self.s * lx + self.tx, ty: self.s * ly + self.ty, opacity }
+    }
+}
+
 struct Collector<'a> {
     m: &'a Measurer,
     out: Vec<DrawItem>,
@@ -131,14 +164,21 @@ fn intersect(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> Option<(f32, f
     }
 }
 
-fn collect(tree: &t::TaffyTree<()>, id: t::NodeId, n: &Node, ox: f32, oy: f32, c: &mut Collector) {
+fn collect(tree: &t::TaffyTree<()>, id: t::NodeId, n: &Node, ox: f32, oy: f32, parent: Xf, c: &mut Collector) {
     let m = c.m;
     let l = tree.layout(id).unwrap();
     let (x, y, w, h) = (ox + l.location.x, oy + l.location.y, l.size.width, l.size.height);
     let s = &n.style;
+    // the node's own scale/shift/fade, then everything below is drawn through it
+    let xf = parent.then_node(s, x + w / 2.0, y + h / 2.0);
+    let (mx, my, mw, mh) = xf.rect(x, y, w, h);
+    if xf.opacity <= 0.0 {
+        // fully faded: nothing to draw and nothing to click
+        return;
+    }
     if let Some(hid) = &n.id {
         // a clickable area only counts where it is visible
-        let visible = c.clips.last().map_or(Some((x, y, w, h)), |clip| intersect((x, y, w, h), *clip));
+        let visible = c.clips.last().map_or(Some((mx, my, mw, mh)), |clip| intersect((mx, my, mw, mh), *clip));
         if let Some((hx, hy, hw, hh)) = visible {
             c.hits.push(Hit { id: hid.clone(), x: hx, y: hy, w: hw, h: hh });
         }
@@ -146,46 +186,52 @@ fn collect(tree: &t::TaffyTree<()>, id: t::NodeId, n: &Node, ox: f32, oy: f32, c
     match &n.kind {
         Kind::Shape(faces) => {
             for f in faces {
-                c.out.push(DrawItem::Poly { points: f.points.iter().map(|(px, py)| (x + px * w, y + py * h)).collect(), color: f.color });
+                c.out.push(DrawItem::Poly { points: f.points.iter().map(|(px, py)| xf.point(x + px * w, y + py * h)).collect(), color: xf.color(f.color) });
             }
         }
         Kind::Text(txt) => {
             let font = if s.mono { Font::Mono } else if s.bold { Font::Bold } else { Font::Regular };
             c.out.push(DrawItem::Text {
-                x, y, w, h,
+                x: mx, y: my, w: mw, h: mh,
                 text: txt.clone(),
-                size: s.font_size,
-                color: s.color,
+                size: s.font_size * xf.s,
+                color: xf.color(s.color),
                 font,
-                baseline: m.baseline(font, s.font_size),
-                line_height: m.line_height(s.font_size),
+                baseline: m.baseline(font, s.font_size) * xf.s,
+                line_height: m.line_height(s.font_size) * xf.s,
             });
         }
         Kind::Box => {
             if let Some(g) = &s.glass {
-                c.out.push(DrawItem::Glass { x, y, w, h, radius: s.radius, glass: g.clone() });
+                c.out.push(DrawItem::Glass { x: mx, y: my, w: mw, h: mh, radius: s.radius * xf.s, glass: g.clone(), opacity: xf.opacity });
             } else if s.bg.is_some() || s.border.is_some() {
-                c.out.push(DrawItem::Rect { x, y, w, h, bg: s.bg, radius: s.radius, border: s.border });
+                c.out.push(DrawItem::Rect {
+                    x: mx, y: my, w: mw, h: mh,
+                    bg: s.bg.map(|b| xf.color(b)),
+                    radius: s.radius * xf.s,
+                    border: s.border.map(|(bw, bc)| (bw * xf.s, xf.color(bc))),
+                });
             }
             if !s.radials.is_empty() {
-                c.out.push(DrawItem::Radials { x, y, w, h, list: s.radials.clone() });
+                let list = s.radials.iter().map(|r| crate::style::Radial { color: xf.color(r.color), ..r.clone() }).collect();
+                c.out.push(DrawItem::Radials { x: mx, y: my, w: mw, h: mh, list });
             }
             let mut child_y = y;
             if s.clip {
-                let rect = c.clips.last().map_or(Some((x, y, w, h)), |clip| intersect((x, y, w, h), *clip));
-                c.out.push(DrawItem::Clip { x, y, w, h });
+                let rect = c.clips.last().map_or(Some((mx, my, mw, mh)), |clip| intersect((mx, my, mw, mh), *clip));
+                c.out.push(DrawItem::Clip { x: mx, y: my, w: mw, h: mh });
                 // an empty clip still has to be balanced, so keep a zero-size rectangle on the stack
-                c.clips.push(rect.unwrap_or((x, y, 0.0, 0.0)));
+                c.clips.push(rect.unwrap_or((mx, my, 0.0, 0.0)));
                 // the offset is kept inside the content, so `f32::MAX` means "scrolled to the end"
                 let max_scroll = (l.content_size.height - h).max(0.0);
                 child_y = y - s.scroll.clamp(0.0, max_scroll);
                 if let Some(sid) = &n.scroll_id {
-                    c.scrolls.push(ScrollArea { id: sid.clone(), x, y, w, h, content_h: l.content_size.height.max(h) });
+                    c.scrolls.push(ScrollArea { id: sid.clone(), x: mx, y: my, w: mw, h: mh, content_h: l.content_size.height.max(h) * xf.s });
                 }
             }
             let kids = tree.children(id).unwrap();
             for (k, kid) in n.children.iter().zip(kids) {
-                collect(tree, kid, k, x, child_y, c);
+                collect(tree, kid, k, x, child_y, xf, c);
             }
             if s.clip {
                 c.clips.pop();
@@ -205,7 +251,7 @@ pub fn layout(root: &Node, width: f32, height: f32, m: &Measurer) -> Scene {
     tree.compute_layout(id, t::Size { width: t::AvailableSpace::Definite(width), height: t::AvailableSpace::Definite(height) })
         .unwrap();
     let mut c = Collector { m, out: vec![], hits: vec![], scrolls: vec![], clips: vec![] };
-    collect(&tree, id, &root, 0.0, 0.0, &mut c);
+    collect(&tree, id, &root, 0.0, 0.0, Xf::ID, &mut c);
     Scene { width, height, items: c.out, hits: c.hits, scrolls: c.scrolls }
 }
 
@@ -230,6 +276,33 @@ mod tests {
         let root = row().pad(10.0).gap(5.0).child(col().w(20.0).h(20.0).bg(c)).child(col().w(30.0).h(20.0).bg(c));
         let s = layout(&root, 200.0, 100.0, &Measurer::new());
         assert_eq!(rects(&s), vec![(10.0, 10.0, 20.0, 20.0), (35.0, 10.0, 30.0, 20.0)]);
+    }
+
+    #[test]
+    fn translate_scale_and_opacity_move_the_picture_but_not_the_layout() {
+        let c = Color::rgb(0xff0000);
+        let a = col().w(20.0).h(20.0).bg(c);
+        let b = col().w(20.0).h(20.0).bg(c).translate(5.0, 7.0).scale(2.0).opacity(0.5);
+        let s = layout(&row().child(a).child(b), 200.0, 100.0, &Measurer::new());
+        // the second box sits at x = 20 in layout; scaled 2x about its centre (30, 10) it spans -10..30 shifted by 5, 7
+        assert_eq!(rects(&s), vec![(0.0, 0.0, 20.0, 20.0), (15.0, -3.0, 40.0, 40.0)]);
+        match &s.items[1] {
+            DrawItem::Rect { bg: Some(col), .. } => assert_eq!(col.a, 128),
+            other => panic!("expected a rect, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn transforms_apply_to_children_and_clicks_and_invisible_nodes_vanish() {
+        let c = Color::rgb(0x00ff00);
+        let inner = col().w(10.0).h(10.0).bg(c).id("hit");
+        let root = col().child(col().w(100.0).h(100.0).scale(0.5).translate(10.0, 0.0).child(inner));
+        let s = layout(&root, 200.0, 200.0, &Measurer::new());
+        // the 100x100 parent scales to 50x50 about (50, 50) then moves 10 right: its child lands at (35, 25), 5x5
+        assert_eq!(rects(&s), vec![(35.0, 25.0, 5.0, 5.0)]);
+        assert_eq!((s.hits[0].x, s.hits[0].y, s.hits[0].w), (35.0, 25.0, 5.0));
+        let gone = layout(&col().child(col().w(10.0).h(10.0).bg(c).id("x").opacity(0.0)), 50.0, 50.0, &Measurer::new());
+        assert!(gone.items.is_empty() && gone.hits.is_empty());
     }
 
     #[test]

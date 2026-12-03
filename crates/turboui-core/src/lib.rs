@@ -5,6 +5,7 @@
 //! it never decides layout, so every platform shows the same thing.
 
 mod ambient;
+mod anim;
 pub mod builtin;
 mod event;
 mod icons;
@@ -23,4 +24,5 @@ pub use ambient::{paint_radials, paint_radials_rect};
 pub use style::{Align, Color, Dir, Glass, Justify, Radial, Size, Style};
 pub use text::{Font, Measurer, FONT_MONO, FONT_REGULAR, FONT_BOLD};
 pub use theme::{Theme, ThemeError};
-pub use widgets::{button, checkbox, dialog, progress, surface, switch, text_input, ButtonKind};
+pub use anim::{Animator, Easing};
+pub use widgets::{button, checkbox, dialog, dialog_at, progress, surface, switch, switch_at, text_input, ButtonKind, HoverAmount};

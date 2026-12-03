@@ -19,20 +19,37 @@ pub fn surface(t: &Theme, n: Node, radius: f32) -> Node {
     }
 }
 
-pub fn button(t: &Theme, id: &str, text: &str, kind: ButtonKind, hovered: bool, enabled: bool) -> Node {
+/// How hovered something is: `true`/`false`, or 0 to 1 while an animation eases it in and out.
+pub trait HoverAmount {
+    fn amount(self) -> f32;
+}
+impl HoverAmount for bool {
+    fn amount(self) -> f32 {
+        if self { 1.0 } else { 0.0 }
+    }
+}
+impl HoverAmount for f32 {
+    fn amount(self) -> f32 {
+        self.clamp(0.0, 1.0)
+    }
+}
+
+pub fn button(t: &Theme, id: &str, text: &str, kind: ButtonKind, hovered: impl HoverAmount, enabled: bool) -> Node {
+    let hover = hovered.amount();
     let (mut bg, mut fg) = match kind {
         ButtonKind::Primary => (t.role("accent"), t.role("accent_text")),
         ButtonKind::Normal => (t.role("raised"), t.role("text")),
         ButtonKind::Danger => (t.role("raised"), t.role("err")),
     };
-    if hovered && enabled {
-        bg = bg.lighten(0.12);
+    if enabled && hover > 0.0 {
+        bg = bg.lighten(0.12 * hover);
     }
     if !enabled {
         bg = bg.faded(0.5);
         fg = t.role("disabled");
     }
     let n = row().pad_xy(16.0, 7.0).align(Align::Center).justify(Justify::Center).radius(t.num("radius_ctl")).bg(bg)
+        .scale(1.0 + 0.02 * hover)
         .child(label(text).size(t.num("text_md")).color(fg));
     if enabled {
         n.id(id)
@@ -72,13 +89,14 @@ pub fn checkbox(t: &Theme, id: &str, checked: bool, text: &str) -> Node {
 }
 
 pub fn switch(t: &Theme, id: &str, on: bool) -> Node {
-    let knob = col().w(18.0).h(18.0).radius(9.0).bg(crate::style::Color::rgb(0xffffff));
-    let n = row().id(id).w(38.0).h(22.0).pad(2.0).radius(11.0).align(Align::Center);
-    if on {
-        n.bg(t.role("accent")).justify(Justify::End).child(knob)
-    } else {
-        n.bg(t.role("raised")).justify(Justify::Start).child(knob)
-    }
+    switch_at(t, id, if on { 1.0 } else { 0.0 })
+}
+
+/// A switch that is `amount` of the way on (0 to 1): the knob slides and the track changes colour as it goes.
+pub fn switch_at(t: &Theme, id: &str, amount: f32) -> Node {
+    let k = amount.clamp(0.0, 1.0);
+    let knob = col().w(18.0).h(18.0).radius(9.0).bg(crate::style::Color::rgb(0xffffff)).translate(16.0 * amount, 0.0);
+    row().id(id).w(38.0).h(22.0).pad(2.0).radius(11.0).align(Align::Center).justify(Justify::Start).bg(t.role("raised").mix(t.role("accent"), k)).child(knob)
 }
 
 /// A progress bar of `fraction` (0 to 1).
@@ -89,6 +107,12 @@ pub fn progress(t: &Theme, fraction: f32, width: f32) -> Node {
 
 /// A modal dialog over a dimmed scrim, centred in its parent. Put the result as the LAST child of a box that fills the window.
 pub fn dialog(t: &Theme, title: &str, body: Node, buttons: Vec<Node>, width: f32) -> Node {
+    dialog_at(t, title, body, buttons, width, 1.0)
+}
+
+/// A dialog that is `open` of the way open: 0 is gone, 1 is fully shown. The scrim and card fade, and the card grows
+/// from slightly smaller and rises into place. Values above 1 (from an overshooting curve) make it pop a little past.
+pub fn dialog_at(t: &Theme, title: &str, body: Node, buttons: Vec<Node>, width: f32, open: f32) -> Node {
     let card = surface(
         t,
         col().w(width).pad(18.0).gap(14.0)
@@ -96,6 +120,8 @@ pub fn dialog(t: &Theme, title: &str, body: Node, buttons: Vec<Node>, width: f32
             .child(body)
             .child(row().gap(8.0).child(spacer()).children(buttons)),
         t.num("radius_card").min(20.0),
-    );
-    col().overlay().id("scrim").bg(crate::style::Color::rgba(0, 0, 0, 120)).align(Align::Center).justify(Justify::Center).child(card)
+    )
+    .scale(0.9 + 0.1 * open)
+    .translate(0.0, (1.0 - open) * 16.0);
+    col().overlay().id("scrim").opacity(open).bg(crate::style::Color::rgba(0, 0, 0, 120)).align(Align::Center).justify(Justify::Center).child(card)
 }
