@@ -33,7 +33,10 @@ jobs:
           curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.19/tools/install/install.sh
           sh install.sh --version 0.0.19
           export PATH="$HOME/.blood/bin:$PATH"
-          git clone -q --depth 1 --branch v0.0.19 https://github.com/anomalyco/blood /tmp/blood
+          # the 0.0.19 toolchain with pkg/ui from this later commit: the release's own pkg/ui has no raw input handler
+          git init -q /tmp/blood
+          git -C /tmp/blood fetch -q --depth 1 https://github.com/anomalyco/blood 1306c3270c32214f33478ea1b8eaf71fc516618f
+          git -C /tmp/blood checkout -q FETCH_HEAD
           mkdir -p /tmp/blood/apps/turbo
           cp native/blood/package.blood native/blood/main.blood /tmp/blood/apps/turbo/
           mkdir -p /tmp/blood/apps/turbo/lib && cp native/target/release/libturbo_ffi.so /tmp/blood/apps/turbo/lib/
