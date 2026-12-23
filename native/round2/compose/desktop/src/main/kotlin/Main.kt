@@ -1,5 +1,11 @@
+@file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerButtons
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -24,6 +30,14 @@ fun main(args: Array<String>) {
         // the tokens and fonts load in the background
         var image = scene.render()
         repeat(20) { Thread.sleep(50); image = scene.render(it * 16_000_000L) }
+        // a real right press and release, through Compose's own event path
+        arg("--right-click")?.split(",")?.let { (x, y) ->
+            val at = Offset(x.toFloat(), y.toFloat())
+            scene.sendPointerEvent(PointerEventType.Press, at, type = PointerType.Mouse, buttons = PointerButtons(isSecondaryPressed = true), button = PointerButton.Secondary)
+            scene.sendPointerEvent(PointerEventType.Release, at, type = PointerType.Mouse, buttons = PointerButtons(), button = PointerButton.Secondary)
+            image = scene.render(1_000_000_000L)
+            println(if (page.menu != null) "menu open" else "menu did not open")
+        }
         File(png).writeBytes(image.encodeToData(EncodedImageFormat.PNG)!!.bytes)
         scene.close()
         return

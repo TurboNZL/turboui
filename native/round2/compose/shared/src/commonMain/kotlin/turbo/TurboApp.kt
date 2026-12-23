@@ -95,8 +95,11 @@ private fun Modifier.glass(page: Page, time: State<Float>, window: IntSize): Mod
 /** Right-click, or a finger held still, anywhere. Watched before the widgets so they cannot swallow it. */
 private fun Modifier.menuGesture(open: (Offset) -> Unit) = pointerInput(Unit) {
     awaitEachGesture {
-        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-        val secondary = currentEvent.buttons.isSecondaryPressed
+        // not awaitFirstDown: on the desktop that only ever reports the left mouse button
+        var press = awaitPointerEvent(PointerEventPass.Initial)
+        while (press.type != PointerEventType.Press) press = awaitPointerEvent(PointerEventPass.Initial)
+        val down = press.changes.first()
+        val secondary = press.buttons.isSecondaryPressed
         var fire = secondary
         if (!fire && down.type == PointerType.Touch) {
             fire = withTimeoutOrNull(500) {

@@ -102,7 +102,7 @@ jobs:
         run: |
           flutter build linux --release
           mkdir -p ../out ../shots && cp -r build/linux/x64/release/bundle ../out/turbo-flutter
-          LIBGL_ALWAYS_SOFTWARE=1 ../linux-shots.sh ../shots/flutter ../out/turbo-flutter/turbo_flutter 303,158 400,364 612,364 590,422
+          LIBGL_ALWAYS_SOFTWARE=1 ../linux-shots.sh ../shots/flutter ../out/turbo-flutter/turbo_flutter 303,146 400,338 612,338 590,422
       - name: Android
         working-directory: native/round2/flutter
         run: |
@@ -141,7 +141,7 @@ jobs:
           export ANDROID_AVD_HOME=$HOME/avd && mkdir -p $ANDROID_AVD_HOME
           yes | $sdk/cmdline-tools/latest/bin/sdkmanager "emulator" "platform-tools" "system-images;android-34;google_apis;x86_64" >/dev/null
           echo no | $sdk/cmdline-tools/latest/bin/avdmanager create avd -n test -k "system-images;android-34;google_apis;x86_64" -d pixel_6
-          $sdk/emulator/emulator -avd test -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect ${{ matrix.app == 'flutter' && '-feature -Vulkan' || '' }} >/tmp/emulator.log 2>&1 &
+          $sdk/emulator/emulator -avd test -no-window -no-audio -no-boot-anim -gpu ${{ matrix.app == 'flutter' && 'swangle_indirect' || 'swiftshader_indirect' }} >/tmp/emulator.log 2>&1 &
           echo "$sdk/platform-tools" >> $GITHUB_PATH
           timeout 900 $sdk/platform-tools/adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -40 /tmp/emulator.log; exit 1; }
       - name: Launch it
