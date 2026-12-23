@@ -1,0 +1,145 @@
+name: Native round two
+on:
+  push:
+    paths: ['native/round2/**', 'native/core/**', 'native/shared/**', '.github/workflows/native-round2.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  egui:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            native/round2/egui/target
+          key: egui-${{ hashFiles('native/round2/egui/Cargo.*', 'native/core/**') }}
+          restore-keys: egui-
+      - name: System packages
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq mesa-vulkan-drivers xvfb xdotool imagemagick libwayland-dev libxkbcommon-dev libxkbcommon-x11-0
+      - name: Linux
+        working-directory: native/round2/egui
+        run: |
+          cargo build --release
+          mkdir -p ../out ../shots && cp target/release/turbo-egui ../out/
+          ../linux-shots.sh ../shots/egui ../out/turbo-egui 300,141 390,333 585,333 590,378
+      - name: Android
+        working-directory: native/round2/egui
+        run: |
+          rustup target add aarch64-linux-android x86_64-linux-android
+          cargo install cargo-ndk --locked
+          export ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME
+          curl -fsSL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-9.9.4-bin.zip
+          echo "b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b  /tmp/gradle.zip" | sha256sum -c && unzip -q /tmp/gradle.zip -d /tmp
+          for abi in arm64-v8a x86_64; do
+            rm -rf android/src/main/jniLibs
+            cargo ndk -t $abi -P 26 -o android/src/main/jniLibs build --release --lib
+            (cd android && /tmp/gradle-9.9.4/bin/gradle -q assembleRelease)
+            cp android/build/outputs/apk/release/*.apk ../out/turbo-egui-$abi.apk
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: egui, path: native/round2/out }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots-egui, path: native/round2/shots }
+  compose:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - uses: actions/cache@v4
+        with:
+          path: ~/.gradle/caches
+          key: compose-${{ hashFiles('native/round2/compose/**/*.kts') }}
+      - name: System packages
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq xvfb xdotool imagemagick libgl1-mesa-dri
+      - name: Gradle
+        run: |
+          curl -fsSL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-9.9.4-bin.zip
+          echo "b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b  /tmp/gradle.zip" | sha256sum -c && unzip -q /tmp/gradle.zip -d /tmp
+      - name: Linux
+        working-directory: native/round2/compose
+        run: |
+          /tmp/gradle-9.9.4/bin/gradle -q :desktop:createDistributable
+          mkdir -p ../out ../shots && cp -r desktop/build/compose/binaries/main/app/turbo-compose ../out/
+          LIBGL_ALWAYS_SOFTWARE=1 ../linux-shots.sh ../shots/compose ../out/turbo-compose/bin/turbo-compose 295,156 400,363 620,363 590,422
+      - name: Android
+        working-directory: native/round2/compose
+        run: |
+          for abi in arm64-v8a x86_64; do
+            /tmp/gradle-9.9.4/bin/gradle -q :android:assembleRelease -Pabi=$abi
+            cp android/build/outputs/apk/release/*$abi*.apk ../out/turbo-compose-$abi.apk
+          done
+      - name: Pack (artifacts lose the executable bit)
+        working-directory: native/round2/out
+        run: tar -czf turbo-compose-linux-x86_64.tar.gz turbo-compose && du -sh turbo-compose | tee ../shots/compose-size.txt && rm -rf turbo-compose
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: compose, path: native/round2/out }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots-compose, path: native/round2/shots }
+  flutter:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - name: System packages
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev xvfb xdotool imagemagick libgl1-mesa-dri mesa-vulkan-drivers
+      - name: Flutter 3.50.4
+        run: |
+          curl -fsSL -o /tmp/flutter.tar.xz https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.50.4-stable.tar.xz
+          echo "42e2c5ae1fb14b1653570b17d5f7b30d11cc3fb412d03e695ef8150bb8abf468  /tmp/flutter.tar.xz" | sha256sum -c
+          tar -xJf /tmp/flutter.tar.xz -C /tmp && echo /tmp/flutter/bin >> $GITHUB_PATH
+          git config --global --add safe.directory /tmp/flutter
+      - name: Linux
+        working-directory: native/round2/flutter
+        run: |
+          flutter build linux --release
+          mkdir -p ../out ../shots && cp -r build/linux/x64/release/bundle ../out/turbo-flutter
+          LIBGL_ALWAYS_SOFTWARE=1 ../linux-shots.sh ../shots/flutter ../out/turbo-flutter/turbo_flutter 303,158 400,364 612,364 590,422
+      - name: Android
+        working-directory: native/round2/flutter
+        run: |
+          flutter build apk --release --target-platform android-arm64 --split-per-abi
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk ../out/turbo-flutter-arm64-v8a.apk
+          flutter build apk --release --target-platform android-x64 --split-per-abi
+          cp build/app/outputs/flutter-apk/app-x86_64-release.apk ../out/turbo-flutter-x86_64.apk
+      - name: Pack
+        working-directory: native/round2/out
+        run: tar -czf turbo-flutter-linux-x86_64.tar.gz turbo-flutter && du -sh turbo-flutter | tee ../shots/flutter-size.txt && rm -rf turbo-flutter
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: flutter, path: native/round2/out }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots-flutter, path: native/round2/shots }
+  emulator:
+    needs: [egui, compose, flutter]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: '{egui,compose,flutter}', path: native/round2/apks, merge-multiple: true }
+      - name: Start an Android 14 emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          sdk=$ANDROID_HOME
+          yes | $sdk/cmdline-tools/latest/bin/sdkmanager "emulator" "platform-tools" "system-images;android-34;google_apis;x86_64" >/dev/null
+          echo no | $sdk/cmdline-tools/latest/bin/avdmanager create avd -n test -k "system-images;android-34;google_apis;x86_64" -d pixel_6
+          $sdk/emulator/emulator -avd test -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect >/tmp/emulator.log 2>&1 &
+          echo "$sdk/platform-tools" >> $GITHUB_PATH
+          timeout 600 $sdk/platform-tools/adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+      - name: Launch each app
+        working-directory: native/round2
+        run: ./emulator-shots.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots-android, path: native/round2/shots }
