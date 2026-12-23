@@ -2,16 +2,12 @@
 name = "turbo-slint"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
+publish = false
 
 [dependencies]
+turbo-core = { path = "../core" }
 slint = "1"
-serde_json = "1"
 
 [build-dependencies]
 slint-build = "1"
-
-[profile.release]
-lto = "thin"
-strip = true
-
-[workspace] # not part of the turboui workspace

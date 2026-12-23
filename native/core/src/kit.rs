@@ -92,7 +92,7 @@ impl Kit {
         let pipeline = make("kit", Some(&pipeline_layout), (&full, "vs"), (&frag, "main"), Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING));
         let blit = make("blit", None, (&full, "vs"), (&full, "fs"), None);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, mipmap_filter: wgpu::MipmapFilterMode::Linear, ..Default::default() });
-        let empty = crate::gfx::texture(device, format, [1, 1], wgpu::TextureUsages::empty()).create_view(&Default::default());
+        let empty = crate::backdrop::texture(device, format, [1, 1], wgpu::TextureUsages::empty()).create_view(&Default::default());
         Kit { pipeline, layout, blit, sampler, offsets, bytes, empty, format }
     }
 
@@ -136,7 +136,7 @@ impl Kit {
                 layout: &self.blit.get_bind_group_layout(0),
                 entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&from) }, wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) }],
             });
-            let mut pass = crate::gfx::begin(enc, &to, wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT));
+            let mut pass = crate::backdrop::begin(enc, &to, wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT));
             pass.set_pipeline(&self.blit);
             pass.set_bind_group(0, &bind, &[]);
             pass.draw(0..3, 0..1);
@@ -204,7 +204,7 @@ impl Kit {
             ],
         });
         let (sx, sy) = (x0.min(window[0] - 1), y0.min(window[1] - 1));
-        let mut pass = crate::gfx::begin(enc, target, wgpu::LoadOp::Load);
+        let mut pass = crate::backdrop::begin(enc, target, wgpu::LoadOp::Load);
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &bind, &[]);
         pass.set_scissor_rect(sx, sy, x1.saturating_sub(sx).max(1), y1.saturating_sub(sy).max(1));

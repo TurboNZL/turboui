@@ -1,197 +1,85 @@
-// M3 Expressive in Slint markup: tonal surfaces, buttons that square off under the pointer, a segmented menu that unfolds.
-// Slint has no custom backdrop shader, so it cannot do either glass look; this is the one it can render properly.
+// turbo-slint: Slint draws the shared page. It has no hook for our shader, so the glass arrives as pictures.
+import "../../shared/fonts/Inter-Regular.ttf";
+import "../../shared/fonts/Inter-SemiBold.ttf";
 import "../../shared/fonts/Roboto-Regular.ttf";
 import "../../shared/fonts/Roboto-Bold.ttf";
 
-export struct Swatch { colour: color, index: int }
-
-export global M3 {
-    in property <color> bg;
-    in property <color> fg;
-    in property <color> muted;
-    in property <color> accent;
-    in property <color> accent-fg;
-    in property <color> pc;
-    in property <color> on-pc;
-    in property <color> sc;
-    in property <color> on-sc;
-    in property <color> s1;
-    in property <color> s2;
-    in property <color> s3;
+export struct Item {
+    x: length, y: length, w: length, h: length,
+    tl: length, tr: length, br: length, bl: length,
+    fill: color, ring: length, ring-colour: color,
+    text: string, size: length, family: string, weight: int, ink: color, centred: bool,
 }
 
-component Pill inherits Rectangle {
-    in property <string> text;
-    in property <color> fill: M3.sc;
-    in property <color> ink: M3.on-sc;
-    // corners at rest: left and right side
-    in property <length> rest-left: self.height / 2;
-    in property <length> rest-right: self.height / 2;
-    callback clicked;
-    height: 40px;
-    min-width: label.preferred-width + 40px;
-    property <length> left: touch.pressed ? self.height * 0.18 : touch.has-hover ? min(rest-left, self.height * 0.36) : rest-left;
-    property <length> right: touch.pressed ? self.height * 0.18 : touch.has-hover ? min(rest-right, self.height * 0.36) : rest-right;
-    // M3's fast spatial spring, as a bezier
-    animate left, right { duration: 350ms; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
-    border-top-left-radius: left;
-    border-bottom-left-radius: left;
-    border-top-right-radius: right;
-    border-bottom-right-radius: right;
-    background: fill;
-    animate background { duration: 200ms; }
-    Rectangle {
-        background: M3.fg.with-alpha(touch.pressed ? 0.12 : touch.has-hover ? 0.07 : 0);
-        animate background { duration: 200ms; }
-        border-top-left-radius: root.left;
-        border-bottom-left-radius: root.left;
-        border-top-right-radius: root.right;
-        border-bottom-right-radius: root.right;
-    }
-    label := Text { text: root.text; color: root.ink; font-size: 14px; font-weight: 700; }
-    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
-}
-
-component Bar inherits Rectangle {
-    in-out property <float> value: 0.35;
-    width: 200px;
-    height: 36px;
-    property <length> at: 6px + (self.width - 12px) * self.value;
-    property <length> handle: touch.pressed ? 2.4px : 4.8px;
-    animate handle { duration: 350ms; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
-    Rectangle { x: 0; width: max(0px, root.at - 7px); height: 16px; y: 10px; background: M3.accent; border-top-left-radius: 8px; border-bottom-left-radius: 8px; border-top-right-radius: 2px; border-bottom-right-radius: 2px; }
-    Rectangle { x: root.at + 7px; width: max(0px, root.width - root.at - 7px); height: 16px; y: 10px; background: M3.sc; border-top-right-radius: 8px; border-bottom-right-radius: 8px; border-top-left-radius: 2px; border-bottom-left-radius: 2px; }
-    Rectangle { x: root.at - self.width / 2; width: root.handle; height: 35px; border-radius: 3px; background: M3.accent; }
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        function set() { root.value = clamp((self.mouse-x - 6px) / (root.width - 12px), 0, 1); }
-        moved => { if (self.pressed) { self.set(); } }
-        pointer-event(e) => { if (e.kind == PointerEventKind.down) { self.set(); } }
-    }
-}
-
-// The menu's contents: segmented tiles on a surface that unfolds as it appears.
-component MenuBody inherits Rectangle {
-    in property <[string]> items;
-    callback picked(int);
-    property <bool> open;
-    init => { self.open = true; }
-    height: items.length * 38px + 14px;
-    Rectangle {
+component Box inherits Rectangle {
+    in property <Item> item;
+    x: item.x;
+    y: item.y;
+    width: item.w;
+    height: item.h;
+    border-top-left-radius: item.tl;
+    border-top-right-radius: item.tr;
+    border-bottom-right-radius: item.br;
+    border-bottom-left-radius: item.bl;
+    background: item.fill;
+    border-width: item.ring;
+    border-color: item.ring-colour;
+    if item.text != "": Text {
+        x: 0;
         y: 0;
-        width: root.width;
-        height: root.open ? root.height : root.height / 2;
-        opacity: root.open ? 1 : 0;
-        animate height { duration: 500ms; easing: cubic-bezier(0.22, 1.25, 0.36, 1); }
-        animate opacity { duration: 150ms; }
-        border-radius: 24px;
-        background: M3.s3;
-        clip: true;
-        VerticalLayout {
-            padding: 8px; spacing: 2px; alignment: start;
-            for item[i] in root.items: Rectangle {
-                height: 36px;
-                border-top-left-radius: i == 0 ? 16px : 4px;
-                border-top-right-radius: i == 0 ? 16px : 4px;
-                border-bottom-left-radius: i == root.items.length - 1 ? 16px : 4px;
-                border-bottom-right-radius: i == root.items.length - 1 ? 16px : 4px;
-                background: tile.has-hover ? M3.pc : M3.s2;
-                animate background { duration: 200ms; }
-                Text { text: item; color: tile.has-hover ? M3.on-pc : M3.fg; font-size: 14px; font-weight: 700; }
-                tile := TouchArea { mouse-cursor: pointer; clicked => { root.picked(i); } }
-            }
-        }
+        width: parent.width;
+        height: parent.height;
+        text: item.text;
+        color: item.ink;
+        font-family: item.family;
+        font-size: item.size;
+        font-weight: item.weight;
+        horizontal-alignment: item.centred ? center : left;
+        vertical-alignment: center;
     }
 }
 
 export component Main inherits Window {
-    title: app-title;
-    default-font-family: "Roboto";
-    preferred-width: 900px;
-    preferred-height: 600px;
-    in property <string> app-title;
-    in property <bool> dark;
-    in property <[Swatch]> swatches;
-    in property <int> palette;
-    in property <[string]> rows;
-    in property <[string]> menu-items;
-    in-out property <int> clicks;
-    in-out property <int> selected;
-    callback menu-picked(int);
-    callback pick-palette(int);
-    background: M3.bg;
-    property <length> menu-x;
-    property <length> menu-y;
-    property <bool> arrived;
-    init => { self.arrived = true; }
+    title: "turbo-slint";
+    width: 900px;
+    height: 600px;
+    in property <image> page-image;
+    in property <[Item]> page;
+    in property <image> menu-image;
+    in property <length> menu-x;
+    in property <length> menu-y;
+    in property <length> menu-w;
+    in property <length> menu-h;
+    in property <[Item]> menu;
+    in property <bool> hand;
+    callback moved(length, length);
+    callback left(bool, length, length);
+    callback right(length, length);
+    callback typed(string);
+    forward-focus: keys;
 
-    Rectangle { x: parent.width * 0.16; y: parent.height * 0.14; width: 260px; height: 260px; border-radius: 130px; background: M3.accent; }
-    Rectangle { x: parent.width * 0.64; y: parent.height * 0.5; width: 300px; height: 300px; border-radius: 150px; background: M3.accent.darker(40%); }
+    Image { x: 0; y: 0; width: parent.width; height: parent.height; source: page-image; }
+    for item in page: Box { item: item; }
+    Image { x: menu-x; y: menu-y; width: menu-w; height: menu-h; source: menu-image; }
+    for item in menu: Box { item: item; }
 
-    TouchArea {
+    touch := TouchArea {
+        mouse-cursor: root.hand ? pointer : default;
         pointer-event(e) => {
-            if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
-                root.menu-x = min(self.mouse-x, root.width - 228px);
-                root.menu-y = min(self.mouse-y, root.height - (root.menu-items.length * 38px + 22px));
-                menu.show();
+            if (e.kind == PointerEventKind.move) {
+                root.moved(self.mouse-x, self.mouse-y);
+            } else if (e.button == PointerEventButton.left && e.kind != PointerEventKind.cancel) {
+                root.left(e.kind == PointerEventKind.down, self.mouse-x, self.mouse-y);
+            } else if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
+                root.right(self.mouse-x, self.mouse-y);
             }
         }
     }
-    menu := PopupWindow {
-        x: root.menu-x;
-        y: root.menu-y;
-        width: 220px;
-        height: root.menu-items.length * 38px + 14px;
-        MenuBody { width: 220px; items: root.menu-items; picked(i) => { root.menu-picked(i); } }
-    }
-
-    Rectangle {
-        width: min(440px, root.width - 32px);
-        height: min(500px, root.height - 32px);
-        y: (root.height - self.height) / 2 + (root.arrived ? 0px : 18px);
-        opacity: root.arrived ? 1 : 0;
-        animate y, opacity { duration: 420ms; easing: cubic-bezier(0.32, 0.72, 0, 1); }
-        border-radius: 32px;
-        background: M3.s1;
-        VerticalLayout {
-            padding: 28px;
-            spacing: 10px;
-            alignment: start;
-            Text { text: root.app-title; color: M3.fg; font-size: 24px; font-weight: 700; }
-            Text { text: "Right-click empty space for the menu."; color: M3.muted; font-size: 15px; }
-            HorizontalLayout {
-                spacing: 10px; alignment: start;
-                Pill { text: "Click me"; fill: M3.accent; ink: M3.accent-fg; clicked => { root.clicks += 1; } }
-                Text { text: "Clicked " + root.clicks + " times"; color: M3.fg; font-size: 15px; vertical-alignment: center; }
-            }
-            HorizontalLayout {
-                spacing: 2px; alignment: start;
-                Pill { text: "Next colour"; rest-right: 8px; clicked => { root.menu-picked(0); } }
-                Pill { text: root.dark ? "Light" : "Dark"; rest-left: 8px; clicked => { root.menu-picked(1); } }
-            }
-            HorizontalLayout { alignment: start; spacing: 10px; Bar {} Text { text: "Slider"; color: M3.fg; font-size: 15px; vertical-alignment: center; } }
-            HorizontalLayout {
-                spacing: 8px; alignment: start;
-                for s in root.swatches: Rectangle {
-                    width: 24px; height: 24px; border-radius: 12px; background: s.colour;
-                    border-width: s.index == root.palette ? 2px : 0; border-color: M3.fg;
-                    animate border-width { duration: 200ms; }
-                    TouchArea { mouse-cursor: pointer; clicked => { root.pick-palette(s.index); } }
-                }
-            }
-            Rectangle {
-                height: root.rows.length * 44px - 4px;
-                // the highlight slides to the chosen row on a spring
-                Rectangle {
-                    y: root.selected * 44px; height: 40px; border-radius: 20px; background: M3.pc;
-                    animate y { duration: 500ms; easing: cubic-bezier(0.22, 1.25, 0.36, 1); }
-                }
-                for name[i] in root.rows: Pill {
-                    x: 0; y: i * 44px; width: parent.width; text: name; fill: transparent;
-                    ink: i == root.selected ? M3.on-pc : M3.fg;
-                    clicked => { root.selected = i; }
-                }
-            }
+    keys := FocusScope {
+        width: 0;
+        key-pressed(e) => {
+            root.typed(e.text);
+            accept
         }
     }
 }

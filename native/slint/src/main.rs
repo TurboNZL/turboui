@@ -1,94 +1,85 @@
-//! The Slint version (M3 Expressive): the markup is in ui/app.slint; this file feeds it the shared tokens and app description.
+//! turbo-slint: feeds the shared frame to ui/app.slint sixty times a second.
 
-use serde_json::Value;
-use slint::{Color, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
+use turbo_core::{App, Item as Shared, Rgba, backdrop};
 
 slint::include_modules!();
 
-#[derive(Default, Clone, Copy)]
-struct State {
-    palette: usize,
+fn colour(c: Rgba) -> slint::Color {
+    let [r, g, b, a] = c.0;
+    slint::Color::from_argb_u8(a, r, g, b)
 }
 
-fn colour(p: &Value, key: &str) -> Color {
-    let n = u32::from_str_radix(p[key].as_str().and_then(|s| s.strip_prefix('#')).unwrap_or("ff00ff"), 16).unwrap_or(0xff00ff);
-    Color::from_rgb_u8((n >> 16) as u8, (n >> 8) as u8, n as u8)
+fn items(list: &[Shared]) -> ModelRc<crate::Item> {
+    ModelRc::new(list.iter().map(|i| {
+        let [tl, tr, br, bl] = i.radius.map(|v| v.min(i.rect.w / 2.0).min(i.rect.h / 2.0));
+        crate::Item {
+            x: i.rect.x, y: i.rect.y, w: i.rect.w, h: i.rect.h,
+            tl, tr, br, bl,
+            fill: colour(i.fill).into(), ring: i.ring, ring_colour: colour(i.ring_colour),
+            text: i.text.as_str().into(), size: i.size, family: i.font.family().into(),
+            weight: match (i.font.bold(), i.font.family()) { (false, _) => 400, (true, "Inter") => 600, _ => 700 },
+            ink: colour(i.ink), centred: i.centred,
+        }
+    }).collect::<VecModel<_>>())
+}
+
+fn picture(w: u32, h: u32, rgba: &[u8]) -> Image {
+    Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(rgba, w, h))
 }
 
 fn main() -> Result<(), slint::PlatformError> {
-    let tokens: Rc<Value> = Rc::new(serde_json::from_str(include_str!("../../shared/tokens.json")).expect("tokens.json"));
-    let app: Value = serde_json::from_str(include_str!("../../shared/app.json")).expect("app.json");
-    let words = |key: &str| -> ModelRc<SharedString> { ModelRc::new(app[key].as_array().into_iter().flatten().filter_map(Value::as_str).map(SharedString::from).collect::<VecModel<_>>()) };
-
+    let args: Vec<String> = std::env::args().collect();
+    let arg = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
+    let mut page = App::default();
+    if let Some(id) = arg("--theme") {
+        page.set_palette(&id);
+    }
+    if let Some(n) = arg("--look") {
+        n.chars().for_each(|c| page.key(c));
+    }
+    let app = Rc::new(RefCell::new(page));
     let ui = Main::new()?;
-    ui.set_app_title(app["title"].as_str().unwrap_or("Turbo").into());
-    ui.set_rows(words("rows"));
-    ui.set_menu_items(words("menu_solid"));
 
-    let state = Rc::new(RefCell::new(State::default()));
-    let show = {
-        let (weak, tokens, state) = (ui.as_weak(), tokens.clone(), state.clone());
-        move || {
-            let Some(ui) = weak.upgrade() else { return };
-            let s = *state.borrow();
-            let all = tokens["palettes"].as_array().expect("palettes");
-            let p = &all[s.palette];
-            let m3 = ui.global::<M3>();
-            m3.set_bg(colour(p, "bg"));
-            m3.set_fg(colour(p, "fg"));
-            m3.set_muted(colour(p, "muted"));
-            m3.set_accent(colour(p, "accent"));
-            m3.set_accent_fg(colour(p, "accent_fg"));
-            let tone = &p["m3e"];
-            m3.set_pc(colour(tone, "pc"));
-            m3.set_on_pc(colour(tone, "on_pc"));
-            m3.set_sc(colour(tone, "sc"));
-            m3.set_on_sc(colour(tone, "on_sc"));
-            m3.set_s1(colour(tone, "s1"));
-            m3.set_s2(colour(tone, "s2"));
-            m3.set_s3(colour(tone, "s3"));
-            ui.set_dark(p["mode"] == "dark");
-            ui.set_palette(s.palette as i32);
-            let swatches: VecModel<Swatch> = all.iter().enumerate().filter(|(_, q)| q["mode"] == p["mode"]).map(|(i, q)| Swatch { colour: colour(q, "accent"), index: i as i32 }).collect();
-            ui.set_swatches(ModelRc::new(swatches));
-        }
-    };
-    show();
+    ui.on_moved({ let a = app.clone(); move |x, y| a.borrow_mut().pointer_moved(x, y) });
+    ui.on_left({ let a = app.clone(); move |down, x, y| if down { a.borrow_mut().left_down(x, y) } else { a.borrow_mut().left_up(x, y) } });
+    ui.on_right({ let a = app.clone(); move |x, y| a.borrow_mut().right_down(x, y) });
+    ui.on_typed({ let a = app.clone(); move |t| t.chars().for_each(|c| a.borrow_mut().key(c)) });
 
-    ui.on_pick_palette({
-        let (state, show) = (state.clone(), show.clone());
-        move |i| {
-            state.borrow_mut().palette = i as usize;
-            show();
+    let start = Instant::now();
+    let mut back: Option<(backdrop::Backdrop, [u32; 2])> = None;
+    let weak = ui.as_weak();
+    let timer = Timer::default();
+    timer.start(TimerMode::Repeated, Duration::from_millis(16), move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let now = start.elapsed().as_secs_f64();
+        let mut app = app.borrow_mut();
+        let frame = app.frame(now);
+        let scale = ui.window().scale_factor();
+        let size = [(900.0 * scale).round() as u32, (600.0 * scale).round() as u32];
+        if back.as_ref().is_none_or(|b| b.1 != size) {
+            back = Some((backdrop::offscreen(size[0], size[1]), size));
         }
-    });
-    ui.on_menu_picked({
-        let (weak, state, tokens) = (ui.as_weak(), state.clone(), tokens.clone());
-        move |item| {
-            let all = tokens["palettes"].as_array().expect("palettes");
-            let mut s = *state.borrow();
-            match item {
-                0 => s.palette = (1..=all.len()).map(|i| (s.palette + i) % all.len()).find(|&i| all[i]["mode"] == all[s.palette]["mode"]).unwrap_or(0),
-                1 => {
-                    let id = all[s.palette]["id"].as_str().unwrap_or("");
-                    let twin = id.strip_suffix("-light").map(str::to_string).unwrap_or_else(|| format!("{id}-light"));
-                    s.palette = all.iter().position(|p| p["id"] == twin.as_str()).unwrap_or(s.palette);
-                }
-                2 => {
-                    s = State::default();
-                    if let Some(ui) = weak.upgrade() {
-                        ui.set_clicks(0);
-                        ui.set_selected(0);
-                    }
-                }
-                _ => {
-                    let _ = slint::quit_event_loop();
-                }
+        let gpu = &mut back.as_mut().expect("made above").0;
+        ui.set_page_image(picture(size[0], size[1], &gpu.page_pixels(&app, frame.card, scale, now as f32)));
+        ui.set_page(items(&frame.page));
+        match frame.menu_glass.and_then(|g| gpu.menu_pixels(&app, g, scale, now as f32)) {
+            Some(([x, y, w, h], px)) => {
+                ui.set_menu_x(x as f32 / scale);
+                ui.set_menu_y(y as f32 / scale);
+                ui.set_menu_w(w as f32 / scale);
+                ui.set_menu_h(h as f32 / scale);
+                ui.set_menu_image(picture(w, h, &px));
             }
-            *state.borrow_mut() = s;
-            show();
+            None => ui.set_menu_image(Image::default()),
+        }
+        ui.set_menu(items(&frame.menu));
+        ui.set_hand(frame.hand);
+        if frame.quit {
+            let _ = slint::quit_event_loop();
         }
     });
     ui.run()

@@ -1,0 +1,16 @@
+[package]
+name = "turbo-gpui"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[features]
+# offscreen screenshots (needs a Vulkan driver; software lavapipe works)
+headless = ["gpui-kit/test-support"]
+
+[dependencies]
+turbo-core = { path = "../core" }
+gpui-kit = "0.10"
+image = { version = "0.25", default-features = false, features = ["png"] }
+smallvec = "1"

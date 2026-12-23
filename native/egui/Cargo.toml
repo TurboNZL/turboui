@@ -1,0 +1,15 @@
+[package]
+name = "turbo-egui"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+turbo-core = { path = "../core" }
+egui = { version = "0.38.1", features = ["default_fonts"] }
+egui-wgpu = "0.38.1"
+egui-winit = "0.38.1"
+wgpu = "30"
+winit = "0.30.13"
+png = "0.18"
