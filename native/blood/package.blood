@@ -1,5 +1,6 @@
-/// Built inside a clone of anomalyco/blood (copy this folder to apps/turbo): pkg/ui refuses to compile its native code when it is
-/// fetched as a dependency, and building in the repository, as Blood's own README does, avoids switching a safety check off.
+/// Built inside a clone of anomalyco/blood (copy this folder to apps/turbo, apply pkg-ui-linux.patch): pkg/ui refuses to compile
+/// its native code when it is fetched as a dependency, and building in the repository, as Blood's own README does, avoids
+/// switching a safety check off.
 Package {
     name: "turbo"
     version: "0.1.0"
@@ -8,4 +9,9 @@ Package {
         Dep { name: "ui", allow_ffi: true },
         Dep { name: "ui.app", allow_ffi: true },
     ]
+    // the shared page (native/core) through its C interface; build.sh puts the library in lib/ next to this file
+    ffi: .Some { value: Ffi {
+        symbols: ["turbo_*"]
+        linux: Link { libs: ["turbo_ffi"], ld_flags: ["-Lapps/turbo/lib", "-Wl,-rpath,$$ORIGIN"] }
+    } }
 }

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["core", "egui", "gpui", "slint"]
+members = ["core", "egui", "gpui", "slint", "ffi"]
 
 [profile.release]
 strip = true

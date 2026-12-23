@@ -1,125 +1,218 @@
-// The page in Blood's pkg/ui, as M3 Expressive. pkg/ui's limits on Linux: it delivers no right-clicks (so there is a Menu button)
-// and has no frosted glass (so neither glass look). Motion here is its springs and fades.
+// turbo-blood: Blood's pkg/ui draws the shared page. The page itself (state, positions, motion, glass) is the Rust core,
+// reached through its C interface; this file only forwards input and places boxes, text and two pictures.
 namespace turbo
 
+pub extern service Core {
+    fn input(kind: u32, x: f32, y: f32, code: u32) = "turbo_input"
+    fn frame(scale: f32) -> u64 = "turbo_frame"
+    fn count(layer: u32) -> u64 = "turbo_count"
+    fn item(layer: u32, index: u64, mut out: [f32]) -> u64 = "turbo_item"
+    fn text(layer: u32, index: u64, mut out: [u8]) -> u64 = "turbo_text"
+    fn image(which: u32, mut out: [u8], mut rect: [f32]) -> u64 = "turbo_image"
+}
+
 @derive(Copy, Eq)
-pub enum Msg { Click, Mode, Next, Reset, Menu, Quit, Row { i: u64 }, Pick { i: u64 } }
+pub enum Msg { Tick, Input { kind: u32, x: f32, y: f32, code: u32 } }
 
-@derive(Copy)
-pub struct State { palette: u64 = 0u64, clicks: u64 = 0u64, row: u64 = 0u64, menu: bool = false }
+pub struct Label { at: u64, len: u64 }
 
-fn ink(rgb: u32, a: f32) -> ui.Color { ui.Color.from_rgb(rgb, a) }
-
-fn pill(mut v: ui.View<Msg>, key: str, label: str, fill: ui.Color, text: ui.Color, radius: f32, msg: Msg) {
-    button(mut v, key, label, .Hug, fill, text, radius, msg)
+pub struct Sheet {
+    nums: Vec<f32> = []
+    text: Vec<u8> = []
+    labels: Vec<Label> = []
 }
 
-/// The same button stretched to its container, for menu tiles and list rows.
-fn wide(mut v: ui.View<Msg>, key: str, label: str, fill: ui.Color, text: ui.Color, radius: f32, msg: Msg) {
-    button(mut v, key, label, .Fill, fill, text, radius, msg)
+pub struct State {
+    page: Sheet = Sheet {}
+    menu: Sheet = Sheet {}
+    page_image: ui.ImageId = ui.ImageId.none()
+    menu_image: ui.ImageId = ui.ImageId.none()
+    menu_rect: [f32; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    menu_open: bool = false
 }
 
-fn button(mut v: ui.View<Msg>, key: str, label: str, width: ui.Sizing, fill: ui.Color, text: ui.Color, radius: f32, msg: Msg) {
-    let style = v.style(ui.Style {
-        pad: ui.Insets.xy(20.0, 10.0)
-        radius: radius
-        bg: .Some(fill)
-        hover_bg: .Some(ui.Color.over_srgb(fill, text, 0.10))
-        pressed_bg: .Some(ui.Color.over_srgb(fill, text, 0.18))
-        color: .Some(text)
-        font: ui.Font.sized(14.0, 2u8)
-        text_align: .Some(ui.TextAlign.Center)
-        animate: true
-    })
-    v.button_box(key, label, width, .Hug, style, move msg)
+const FIELDS: u64 = 24u64
+
+fn colour(n: [f32], at: u64) -> ui.Color {
+    let r = n[at].to_u32()
+    let g = n[at + 1u64].to_u32()
+    let b = n[at + 2u64].to_u32()
+    ui.Color.from_rgb((r << 16u32) | (g << 8u32) | b, n[at + 3u64] / 255.0)
 }
 
-fn page(s: State, mut v: ui.View<Msg>) {
-    let p = PALETTES[s.palette]
-    let back = v.style(ui.Style { bg: .Some(ink(p.bg, 1.0)), pad: ui.Insets.all(24.0) })
-    let card = v.style(ui.Style {
-        pad: ui.Insets.all(28.0)
-        radius: 32.0
-        bg: .Some(ink(p.s1, 1.0))
-        fade_enter: true
-        animate: true
-    })
-    let title = v.style(ui.Style { color: .Some(ink(p.fg, 1.0)), font: ui.Font.sized(24.0, 3u8) })
-    let text = v.style(ui.Style { color: .Some(ink(p.fg, 1.0)) })
-    let muted = v.style(ui.Style { color: .Some(ink(p.muted, 1.0)) })
-    let clear = ui.Color.clear()
+/// Copies one layer of the frame out of the core.
+fn read(mut sheet: Sheet, layer: u32) needs { Core } {
+    sheet.nums.clear()
+    sheet.text.clear()
+    sheet.labels.clear()
+    let item: [f32; 24] = [0.0; 24]
+    let word: [u8; 96] = [0u8; 96]
+    for i in 0..Core.count(layer) {
+        let _ = Core.item(layer, i, mut item)
+        for k in 0..FIELDS { sheet.nums.push(item[k]) }
+        let len = Core.text(layer, i, mut word)
+        sheet.labels.push(Label { at: sheet.text.len(), len })
+        for k in 0..len { sheet.text.push(word[k]) }
+    }
+}
 
-    v.col("page", ui.Box { h: .Fill, align: .Center, justify: .Center, style: back }) { mut v =>
-        v.col("card", ui.Box { w: .Fixed(440.0), gap: 10.0, style: card }) { mut v =>
-            v.text("title", TITLE, title)
-            v.text("hint", "Menu button below: pkg/ui gets no right-clicks.", muted)
-            v.row("click", ui.Box { gap: 10.0, align: .Center }) { mut v =>
-                pill(mut v, "go", "Click me", ink(p.accent, 1.0), ink(p.accent_fg, 1.0), 20.0, .Click)
-                v.text("count", "Clicked ${s.clicks} times", text)
-                pill(mut v, "menu", "Menu", if s.menu { ink(p.accent, 1.0) } else { ink(p.sc, 1.0) }, if s.menu { ink(p.accent_fg, 1.0) } else { ink(p.on_sc, 1.0) }, if s.menu { 12.0 } else { 20.0 }, .Menu)
-            }
-            v.row("look", ui.Box { gap: 2.0 }) { mut v =>
-                pill(mut v, "next", "Next colour", ink(p.sc, 1.0), ink(p.on_sc, 1.0), 12.0, .Next)
-                pill(mut v, "mode", if p.dark { "Light" } else { "Dark" }, ink(p.sc, 1.0), ink(p.on_sc, 1.0), 12.0, .Mode)
-            }
-            if s.menu {
-                let sheet = v.style(ui.Style { pad: ui.Insets.all(8.0), radius: 24.0, bg: .Some(ink(p.s3, 1.0)), fade_enter: true, fade_exit: true })
-                v.col("sheet", ui.Box { gap: 2.0, style: sheet }) { mut v =>
-                    for i in 0..MENU {
-                        let msg: Msg = if i == 0u64 { .Next } else if i == 1u64 { .Mode } else if i == 2u64 { .Reset } else { .Quit }
-                        let round: f32 = if i == 0u64 || i + 1u64 == MENU { 14.0 } else { 4.0 }
-                        wide(mut v, "item${i}", menu_name(i), ink(p.s2, 1.0), ink(p.fg, 1.0), round, msg)
-                    }
-                }
-            } else {
-                v.row("dots", ui.Box { gap: 8.0 }) { mut v =>
-                    for i in 0..PALETTES.len() {
-                        let q = PALETTES[i]
-                        if q.dark == p.dark {
-                            let dot = v.style(ui.Style {
-                                corners: ui.CornerShape.Circle
-                                radius: 12.0
-                                bg: .Some(ink(q.accent, 1.0))
-                                border_w: if i == s.palette { 2.0 } else { 0.0 }
-                                border: .Some(ink(p.fg, 1.0))
-                                animate: true
-                            })
-                            v.rect("dot${i}", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), style: dot })
-                            v.on_click(.Pick { i })
-                        }
-                    }
-                }
-                for i in 0..ROWS {
-                    let on = i == s.row
-                    wide(mut v, "row${i}", row_name(i), if on { ink(p.pc, 1.0) } else { clear }, if on { ink(p.on_pc, 1.0) } else { ink(p.fg, 1.0) }, 20.0, .Row { i })
-                }
+/// A box at an exact place: a layer the size of the window, padded in from the left and top.
+fn place(mut v: ui.View<Msg>, ix: u64, x: f32, y: f32, body: |mut ui.View<Msg>| -> ()) {
+    let pad = v.style(ui.Style { pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0, specified: true }, blocks_input: false })
+    v.stack_ix(ix, ui.Box { w: .Fill, h: .Fill, align: .Start, justify: .Start, style: pad }, body)
+}
+
+fn draw(sheet: Sheet, mut v: ui.View<Msg>, base: u64) {
+    for i in 0..sheet.labels.len() {
+        let n = sheet.nums.view_of()
+        let at = i * FIELDS
+        let x = n[at]
+        let y = n[at + 1u64]
+        let w = n[at + 2u64]
+        let h = n[at + 3u64]
+        let fill = colour(n, at + 8u64)
+        let ring = n[at + 12u64]
+        let size = n[at + 17u64]
+        let face: u8 = 16u8 + n[at + 18u64].to_u32().to_u8()
+        let ink = colour(n, at + 19u64)
+        let centred = n[at + 23u64] > 0.5
+        let radii = ui.CornerRadii { tl: n[at + 4u64], tr: n[at + 5u64], br: n[at + 6u64], bl: n[at + 7u64] }
+        let edge = colour(n, at + 13u64)
+        let label = sheet.labels[i]
+        let pad = v.style(ui.Style { pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0, specified: true }, blocks_input: false })
+        let box = v.style(ui.Style { radii: .Some(radii), bg: .Some(fill), border_w: ring, border: .Some(edge) })
+        let words = v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(size, face) })
+        let said = std.text.from_utf8_lossy(sheet.text.view_of()[label.at..label.at + label.len])
+        v.stack_ix(base + i, ui.Box { w: .Fill, h: .Fill, align: .Start, justify: .Start, style: pad }) { mut v =>
+            v.row("box", ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, justify: if centred { .Center } else { .Start }, style: box }) { mut v =>
+                if said.len > 0u64 { v.text("text", said, words) }
             }
         }
     }
 }
 
-fn next_colour(from: u64) -> u64 {
-    let n = PALETTES.len()
-    for step in 1..=n {
-        let i = (from + step) % n
-        if PALETTES[i].dark == PALETTES[from].dark { return i }
+fn page(s: State, mut v: ui.View<Msg>) {
+    v.stack("root", ui.Box { w: .Fill, h: .Fill, align: .Start, justify: .Start }) { mut v =>
+        place(mut v, 0u64, 0.0, 0.0) { mut v => v.image("glass", ui.Size { w: 900.0, h: 600.0 }, s.page_image) }
+        draw(s.page, mut v, 100u64)
+        if s.menu_open {
+            place(mut v, 1u64, s.menu_rect[0], s.menu_rect[1]) { mut v => v.image("menu-glass", ui.Size { w: s.menu_rect[2], h: s.menu_rect[3] }, s.menu_image) }
+        }
+        draw(s.menu, mut v, 1000u64)
     }
-    from
-}
-
-fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
-    match msg {
-        .Click => s.clicks += 1u64
-        .Mode => { s.palette = PALETTES[s.palette].twin; s.menu = false }
-        .Next => { s.palette = next_colour(s.palette); s.menu = false }
-        .Reset => s = State {}
-        .Menu => s.menu = !s.menu
-        .Quit => cmds.quit()
-        .Row { i } => s.row = i
-        .Pick { i } => s.palette = i
+    v.on_input() { move e =>
+        match e.kind {
+            .Move => .Send(Msg.Input { kind: 0u32, x: e.x, y: e.y, code: 0u32 })
+            .Down { button, .. } => .Send(Msg.Input { kind: if button == ui.Button.Right { 3u32 } else { 1u32 }, x: e.x, y: e.y, code: 0u32 })
+            .Up { button } => if button == ui.Button.Left { .Send(Msg.Input { kind: 2u32, x: e.x, y: e.y, code: 0u32 }) } else { .Take }
+            _ => .Pass
+        }
     }
+    v.key(.Char { ch: 49u32 }, ui.Mods {}, Msg.Input { kind: 4u32, x: 0.0, y: 0.0, code: 49u32 })
+    v.key(.Char { ch: 50u32 }, ui.Mods {}, Msg.Input { kind: 4u32, x: 0.0, y: 0.0, code: 50u32 })
+    v.key(.Char { ch: 51u32 }, ui.Mods {}, Msg.Input { kind: 4u32, x: 0.0, y: 0.0, code: 51u32 })
+    v.key(.Escape, ui.Mods {}, Msg.Input { kind: 4u32, x: 0.0, y: 0.0, code: 27u32 })
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost } { ui.app.run(TITLE, 900.0, 600.0, State {}, page, on) }
+    provide { ui.WindowHost, Core } { run() }
+}
+
+/// ui.app.run's loop, plus what it has no place for: pictures, fonts, the pointer's shape and a clock.
+fn run() -> u8 needs { ui.WindowHost, Core } {
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    r.font(16u8, "Inter", 0u8)
+    r.font(17u8, "Inter", 2u8)
+    r.font(18u8, "Roboto", 0u8)
+    r.font(19u8, "Roboto", 3u8)
+    let s = State {}
+    let pixels: Vec<u8> = Vec.with_capacity(8640000u64)
+    for _ in 0..8640000u64 { pixels.push(0u8) }
+    let opened = false
+    let clean = true
+    let ticking = false
+    defer { if !clean { r.abort_turn() } }
+
+    while !r.should_exit() {
+        clean = false
+        r.sh.clear()
+        r.sh.window(ui.app.MAIN, "turbo-blood", 900.0, 600.0)
+        r.reconcile_windows()
+        if !opened {
+            if !r.is_open(ui.app.MAIN) { clean = true; return 2u8 }
+            opened = true
+        }
+        let pump = r.begin_pre_shell()
+        loop {
+            match move pump {
+                .Done => {
+                    if r.is_post_route() { break }
+                    if r.check_quit_after_step() { clean = true; return 0u8 }
+                    let qp = r.maybe_queue_quit()
+                    if !(qp is .Done) {
+                        pump = move qp
+                        continue
+                    }
+                    r.reconcile_wakes()
+                    r.begin_post_route()
+                    pump = r.poll_and_begin_route()
+                }
+                .Draw { slot } => {
+                    let leased = r.take_slot(slot)
+                    if move leased is .Some(lw) {
+                        defer r.restore_slot(slot, move lw)
+                        let flags = present(mut s, mut lw.sh, mut pixels)
+                        let _ = lw.sh.set_cursor(if (flags & 1u64) != 0u64 { ui.PointerCursor.Pointer } else { ui.PointerCursor.Default })
+                        page(s, mut lw.session.scene.draft)
+                        if (flags & 2u64) != 0u64 { r.request_quit() }
+                    }
+                    pump = r.after_draw()
+                }
+                .On { slot, msg } => {
+                    let sink = r.begin_on_any(slot)
+                    match msg {
+                        .Tick => ticking = false
+                        .Input { kind, x, y, code } => Core.input(kind, x, y, code)
+                    }
+                    if !ticking {
+                        ticking = true
+                        sink.after(std.time.millis(16), Msg.Tick)
+                    }
+                    pump = r.end_on_any(slot, move sink)
+                }
+                .ShellChange { .. } => {
+                    pump = .Done
+                }
+            }
+        }
+        if !ticking {
+            // the first tick starts the clock
+            ticking = true
+            let sink = r.begin_on_any(.None)
+            sink.after(std.time.millis(16), Msg.Tick)
+            let _ = r.end_on_any(.None, move sink)
+        }
+        clean = true
+    }
+    0u8
+}
+
+/// Asks the core for a frame and uploads its two pictures.
+fn present(mut s: State, mut sh: ui.Window, mut pixels: Vec<u8>) -> u64 needs { ui.WindowHost, Core } {
+    let flags = Core.frame(sh.ui_scale())
+    read(mut s.page, 0u32)
+    read(mut s.menu, 1u32)
+    let rect: [f32; 6] = [0.0; 6]
+    let got = Core.image(0u32, mut pixels, mut rect)
+    if got > 0u64 {
+        s.page_image = sh.replace_image(s.page_image, pixels.view_of()[0..got], rect[4].to_u64(), rect[5].to_u64())
+    }
+    let over = Core.image(1u32, mut pixels, mut rect)
+    s.menu_open = over > 0u64
+    if over > 0u64 {
+        s.menu_image = sh.replace_image(s.menu_image, pixels.view_of()[0..over], rect[4].to_u64(), rect[5].to_u64())
+        s.menu_rect = rect
+    }
+    flags
 }

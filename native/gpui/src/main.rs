@@ -202,6 +202,7 @@ mod shot {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    #[allow(unused_mut)]
     let mut page = Page::default();
     #[cfg(feature = "headless")]
     {

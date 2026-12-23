@@ -1,0 +1,16 @@
+# Developer notes (Claude's side of the comparison)
+
+Speed and looks are judged by running the apps. This is the other half: what each was like to build. One sitting each, on top of
+a shared core, so these measure writing a painter, not writing an app. First-hand and small-sample.
+
+| | Lines (painter) | Fixes before it compiled | Workarounds | What grated |
+|---|---|---|---|---|
+| egui | 219 | 0 | none for this page | nothing yet; it was also the only one where our shader just plugs in |
+| GPUI | 235 (includes screenshot harness) | 1, plus missing system packages | no shader hook, so glass is read back and shown as a picture; old pictures must be handed back by hand | heavy build; live window can't be screenshotted in our sandbox |
+| Slint | 171 (Rust + markup) | 1 (generated code took the name `Item`) | same picture trick | two languages and a generated layer between them |
+| Blood | 218 + 131 for a C interface to the core | about 8 errors over several rounds | copied the app run loop to upload pictures and set the pointer; absolute positions faked with padded layers; patched its Linux host for right-click and the X11 pointer | little documentation, so I read its source; `$` in strings is special; native build fails on this machine, so only CI can prove it |
+
+For moving an app between languages: the core is about 1,100 lines of Rust (state, layout, motion, glass), so each painter is
+roughly a fifth of that. Swapping a painter is cheap. Swapping the core is not.
+
+Still unknown: real-GPU frame times, how the motion feels, Wayland, high-DPI, and anything involving text input or screen readers.

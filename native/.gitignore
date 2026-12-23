@@ -3,3 +3,5 @@ target/
 dist/
 turbo-blood
 *.so
+out/
+shots/

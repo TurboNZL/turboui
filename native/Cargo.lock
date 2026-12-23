@@ -9413,6 +9413,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "turbo-ffi"
+version = "0.1.0"
+dependencies = [
+ "turbo-core",
+]
+
+[[package]]
 name = "turbo-gpui"
 version = "0.1.0"
 dependencies = [
