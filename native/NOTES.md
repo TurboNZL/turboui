@@ -20,3 +20,11 @@ For moving an app between languages: the core is about 1,100 lines of Rust (stat
 roughly a fifth of that. Swapping a painter is cheap. Swapping the core is not.
 
 Still unknown: real-GPU frame times, how the motion feels, Wayland, high-DPI, and anything involving text input or screen readers.
+
+## Round two: own widgets, Linux and Android (`round2/`)
+
+| | What it was like | Lines | Android APK | Linux |
+|---|---|---|---|---|
+| Compose | One compile error on desktop. Android wanted SDK 37.2. Real M3 Expressive components; our glass runs as a Skia / AGSL shader. One real bug: `awaitFirstDown` ignores the right mouse button. | about 520 Kotlin | 1.9 MB | 137 MB (bundles Java) |
+| Flutter | Easy to write, one small round of errors. No Expressive components in its Material library. Emulator dies when it starts, unexplained. | about 460 Dart and GLSL | 17 MB | 24 MB |
+| egui | Built first time on Linux, but has no Material or glass widgets, and needs its own window, touch, long-press and keyboard code, plus a hand-made APK wrapper. Android text entry is doubtful. | about 530 Rust | 12.8 MB | 17.5 MB |
