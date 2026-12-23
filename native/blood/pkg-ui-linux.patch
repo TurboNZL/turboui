@@ -36,14 +36,16 @@ index e8f192e..d950203 100644
  }
  // Wayland scrolls down by positive points; the Mac's deltas run the other way, a wheel notch at 24.
 diff --git a/pkg/ui/linux/x11_linux.c b/pkg/ui/linux/x11_linux.c
-index 3d807a5..89f87ae 100644
+index 3d807a5..a1cb19f 100644
 --- a/pkg/ui/linux/x11_linux.c
 +++ b/pkg/ui/linux/x11_linux.c
-@@ -8,6 +8,23 @@ UI_LINUX_DEP_LIB("xcb");
+@@ -8,8 +8,26 @@ UI_LINUX_DEP_LIB("xcb");
  #if UI_LINUX_HAS_XRANDR
  UI_LINUX_DEP_LIB("xcb-randr");
  #endif
 +
+ #endif
+ 
 +// The pointer's shape, from the core X cursor font: an arrow, or a hand over things that can be clicked.
 +UI_LINUX_INTERNAL uint64_t x11_set_cursor(LinuxShell *s, uint32_t kind) {
 +    if (!s || !s->xcb || !s->xwin) return 0u;
@@ -60,10 +62,11 @@ index 3d807a5..89f87ae 100644
 +    xcb_flush(s->xcb);
 +    return 1u;
 +}
- #endif
- 
++
  // Pure X11 key repeat classification (no xcb types) so the host and the unit test share one rule:
-@@ -1133,6 +1150,7 @@ UI_LINUX_INTERNAL bool open_x11(LinuxShell *s) {
+ // X11 reports repeats as a release immediately followed by a press with the same keycode and time.
+ static inline bool x11_repeat_consume_press(
+@@ -1133,6 +1151,7 @@ UI_LINUX_INTERNAL bool open_x11(LinuxShell *s) {
      UiSurface sd = { .kind = UI_SURFACE_XCB, .display = s->xcb, .xcb_window = s->xwin };
      s->gpu = ui_gpu_create(&sd, s->w_pt, s->h_pt, s->scale);
      s->kind = UI_SURFACE_XCB;
@@ -71,7 +74,7 @@ index 3d807a5..89f87ae 100644
      return s->gpu != NULL;
  }
  
-@@ -1218,8 +1236,9 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
+@@ -1218,8 +1237,9 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
          } else if (type == XCB_BUTTON_PRESS || type == XCB_BUTTON_RELEASE) {
              if (!s->ignores_mouse) {
                  const xcb_button_press_event_t *bp = (const xcb_button_press_event_t *)ev;
