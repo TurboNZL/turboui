@@ -1,0 +1,116 @@
+// The same page as web/draft.html, in Slint markup. Slint has no custom backdrop shader, so panels are translucent, not glass.
+import { Slider } from "std-widgets.slint";
+
+export struct Swatch { colour: color, index: int }
+
+component Pill inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    in property <color> accent;
+    in property <color> accent-fg;
+    in property <color> fg;
+    callback clicked;
+    height: 32px;
+    min-width: label.preferred-width + 32px;
+    border-radius: self.height / 2;
+    background: on ? accent : touch.has-hover ? fg.with-alpha(0.14) : fg.with-alpha(0.06);
+    animate background { duration: 120ms; }
+    label := Text { text: root.text; color: root.on ? root.accent-fg : root.fg; font-size: 15px; }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+export component Main inherits Window {
+    title: app-title;
+    preferred-width: 900px;
+    preferred-height: 600px;
+    in property <string> app-title;
+    in property <color> bg;
+    in property <color> surface;
+    in property <color> fg;
+    in property <color> muted;
+    in property <color> accent;
+    in property <color> accent-fg;
+    in property <bool> dark;
+    in property <bool> clear;
+    in property <float> fill;
+    in property <[Swatch]> swatches;
+    in property <int> palette;
+    in property <[string]> rows;
+    in property <[string]> menu-items;
+    in-out property <int> clicks;
+    in-out property <int> selected;
+    callback menu-picked(int);
+    callback pick-palette(int);
+    callback tint(float);
+    property <length> menu-x;
+    property <length> menu-y;
+    background: bg;
+
+    Rectangle { x: parent.width * 0.16; y: parent.height * 0.14; width: 260px; height: 260px; border-radius: 130px; background: accent; }
+    Rectangle { x: parent.width * 0.64; y: parent.height * 0.5; width: 300px; height: 300px; border-radius: 150px; background: accent.darker(40%); }
+
+    // Slint's own ContextMenuArea ignores the app's colours, so the menu is a popup drawn here.
+    TouchArea {
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
+                root.menu-x = min(self.mouse-x, root.width - 228px);
+                root.menu-y = min(self.mouse-y, root.height - (root.menu-items.length * 36px + 24px));
+                menu.show();
+            }
+        }
+    }
+    menu := PopupWindow {
+        x: root.menu-x;
+        y: root.menu-y;
+        width: 220px;
+        height: root.menu-items.length * 36px + 16px;
+        Rectangle {
+            border-radius: 24px;
+            background: root.surface.with-alpha(0.96);
+            border-width: 1px;
+            border-color: root.fg.with-alpha(0.14);
+            VerticalLayout {
+                padding: 8px; spacing: 4px;
+                for item[i] in root.menu-items: Pill { text: item; accent: root.accent; accent-fg: root.accent-fg; fg: root.fg; clicked => { root.menu-picked(i); } }
+            }
+        }
+    }
+        Rectangle {
+            width: min(440px, root.width - 32px);
+            height: min(480px, root.height - 32px);
+            border-radius: 24px;
+            background: root.surface.with-alpha(root.fill);
+            border-width: 1px;
+            border-color: root.fg.with-alpha(0.14);
+            drop-shadow-blur: 38px;
+            drop-shadow-color: #0006;
+            VerticalLayout {
+                padding: 28px;
+                spacing: 10px;
+                alignment: start;
+                Text { text: root.app-title; color: root.fg; font-size: 24px; }
+                Text { text: "Right-click the background or card for the menu."; color: root.muted; font-size: 15px; }
+                HorizontalLayout {
+                    spacing: 10px; alignment: start;
+                    Pill { text: "Click me"; on: true; accent: root.accent; accent-fg: root.accent-fg; fg: root.fg; clicked => { root.clicks += 1; } }
+                    Text { text: "Clicked " + root.clicks + " times"; color: root.fg; font-size: 15px; vertical-alignment: center; }
+                }
+                HorizontalLayout {
+                    spacing: 10px; alignment: start;
+                    Pill { text: "Real glass"; on: !root.clear; accent: root.accent; accent-fg: root.accent-fg; fg: root.fg; clicked => { if (root.clear) { root.menu-picked(2); } } }
+                    Pill { text: "Clear glass"; on: root.clear; accent: root.accent; accent-fg: root.accent-fg; fg: root.fg; clicked => { if (!root.clear) { root.menu-picked(2); } } }
+                    Pill { text: root.dark ? "Light" : "Dark"; accent: root.accent; accent-fg: root.accent-fg; fg: root.fg; clicked => { root.menu-picked(1); } }
+                }
+                Slider { minimum: 0; maximum: 0.9; value: root.fill; enabled: !root.clear; changed(v) => { root.tint(v); } }
+                HorizontalLayout {
+                    spacing: 8px; alignment: start;
+                    for s in root.swatches: Rectangle {
+                        width: 24px; height: 24px; border-radius: 12px; background: s.colour;
+                        border-width: s.index == root.palette ? 2px : 0; border-color: root.fg;
+                        TouchArea { mouse-cursor: pointer; clicked => { root.pick-palette(s.index); } }
+                    }
+                }
+                for name[i] in root.rows: Pill { text: name; on: i == root.selected; accent: root.accent; accent-fg: root.accent-fg; fg: root.fg; clicked => { root.selected = i; } }
+            }
+        }
+}

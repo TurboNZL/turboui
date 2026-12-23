@@ -1,0 +1,112 @@
+// The same page in Blood's pkg/ui. Two differences are pkg/ui's limits on Linux: no right-click (so there is a Menu button)
+// and no frosted glass (so panels are translucent).
+namespace turbo
+
+@derive(Copy, Eq)
+pub enum Msg { Click, Mode, Glass, Next, Reset, Menu, Quit, Row { i: u64 }, Pick { i: u64 } }
+
+@derive(Copy)
+pub struct State { palette: u64 = 0u64, clear: bool = false, clicks: u64 = 0u64, row: u64 = 0u64, menu: bool = false }
+
+fn ink(rgb: u32, a: f32) -> ui.Color { ui.Color.from_rgb(rgb, a) }
+
+fn pill(mut v: ui.View<Msg>, key: str, label: str, on: bool, p: Palette, msg: Msg) {
+    let style = v.style(ui.Style {
+        pad: ui.Insets.xy(16.0, 7.0)
+        radius: 16.0
+        corners: ui.CornerShape.Capsule
+        bg: .Some(if on { ink(p.accent, 1.0) } else { ink(p.fg, 0.07) })
+        hover_bg: .Some(if on { ink(p.accent, 0.85) } else { ink(p.fg, 0.15) })
+        color: .Some(if on { ink(p.accent_fg, 1.0) } else { ink(p.fg, 1.0) })
+    })
+    v.button_styled(key, label, style, move msg)
+}
+
+fn page(s: State, mut v: ui.View<Msg>) {
+    let p = PALETTES[s.palette]
+    let back = v.style(ui.Style { bg: .Some(ink(p.bg, 1.0)), pad: ui.Insets.all(24.0) })
+    let fill = if s.clear { 0.05f32 } else if p.dark { FILL_DARK } else { FILL_LIGHT }
+    let card = v.style(ui.Style {
+        pad: ui.Insets.all(28.0)
+        radius: 24.0
+        bg: .Some(ink(p.surface, fill + 0.4))
+        border_w: 1.0
+        border: .Some(ink(p.fg, 0.14))
+        shadow_blur: 38.0
+        shadow_dy: 12.0
+        shadow_alpha: 0.36
+    })
+    let title = v.style(ui.Style { color: .Some(ink(p.fg, 1.0)), font: ui.Font.sized(24.0, 0u8) })
+    let text = v.style(ui.Style { color: .Some(ink(p.fg, 1.0)) })
+    let muted = v.style(ui.Style { color: .Some(ink(p.muted, 1.0)) })
+
+    v.col("page", ui.Box { h: .Fill, align: .Center, justify: .Center, style: back }) { mut v =>
+        v.col("card", ui.Box { w: .Fixed(440.0), gap: 10.0, style: card }) { mut v =>
+            v.text("title", TITLE, title)
+            v.text("hint", "Menu button below: pkg/ui gets no right-clicks.", muted)
+            v.row("click", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                pill(mut v, "go", "Click me", true, p, .Click)
+                v.text("count", "Clicked ${s.clicks} times", text)
+                pill(mut v, "menu", "Menu", s.menu, p, .Menu)
+            }
+            v.row("look", ui.Box { gap: 10.0 }) { mut v =>
+                pill(mut v, "real", "Real glass", !s.clear, p, .Glass)
+                pill(mut v, "clear", "Clear glass", s.clear, p, .Glass)
+                pill(mut v, "mode", if p.dark { "Light" } else { "Dark" }, false, p, .Mode)
+            }
+            if s.menu {
+                for i in 0..MENU {
+                    let msg: Msg = if i == 0u64 { .Next } else if i == 1u64 { .Mode } else if i == 2u64 { .Glass } else if i == 3u64 { .Reset } else { .Quit }
+                    pill(mut v, "item${i}", menu_name(i), false, p, msg)
+                }
+            } else {
+                v.row("dots", ui.Box { gap: 8.0 }) { mut v =>
+                    for i in 0..PALETTES.len() {
+                        let q = PALETTES[i]
+                        if q.dark == p.dark {
+                            let dot = v.style(ui.Style {
+                                corners: ui.CornerShape.Circle
+                                radius: 12.0
+                                bg: .Some(ink(q.accent, 1.0))
+                                border_w: if i == s.palette { 2.0 } else { 0.0 }
+                                border: .Some(ink(p.fg, 1.0))
+                            })
+                            v.rect("dot${i}", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), style: dot })
+                            v.on_click(.Pick { i })
+                        }
+                    }
+                }
+                for i in 0..ROWS {
+                    pill(mut v, "row${i}", row_name(i), i == s.row, p, .Row { i })
+                }
+            }
+        }
+    }
+}
+
+fn next_colour(from: u64) -> u64 {
+    let n = PALETTES.len()
+    for step in 1..=n {
+        let i = (from + step) % n
+        if PALETTES[i].dark == PALETTES[from].dark { return i }
+    }
+    from
+}
+
+fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match msg {
+        .Click => s.clicks += 1u64
+        .Mode => { s.palette = PALETTES[s.palette].twin; s.menu = false }
+        .Glass => { s.clear = !s.clear; s.menu = false }
+        .Next => { s.palette = next_colour(s.palette); s.menu = false }
+        .Reset => s = State {}
+        .Menu => s.menu = !s.menu
+        .Quit => cmds.quit()
+        .Row { i } => s.row = i
+        .Pick { i } => s.palette = i
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } { ui.app.run(TITLE, 900.0, 600.0, State {}, page, on) }
+}

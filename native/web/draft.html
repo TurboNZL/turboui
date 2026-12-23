@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Turbo glass web draft</title>
+<meta name="claude:search" content="A web draft of a small Liquid Glass test app: a glass card with clickable controls and a right-click menu, drawn with a WebGPU shader that is also used by the native version.">
+<style>
+  :root { --fg: #fff; --muted: #aaa; --accent: #a855f7; --accent-fg: #111; --soft: rgb(255 255 255 / .11); }
+  html, body { margin: 0; height: 100%; overflow: hidden; font: 15px/1.4 Ubuntu, system-ui, sans-serif; color: var(--fg); background: #111; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; }
+  #card { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); box-sizing: border-box; width: min(440px, 100% - 32px); height: min(480px, 100% - 32px); overflow: auto; padding: 28px; border-radius: 24px; }
+  h1 { font-size: 24px; font-weight: 400; margin: 0 0 4px; } p { color: var(--muted); margin: 0 0 10px; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 10px 0; }
+  button { font: inherit; color: inherit; border: 0; border-radius: 999px; padding: 6px 16px; background: transparent; cursor: pointer; }
+  button:hover { background: var(--soft); } button[aria-pressed=true], #go { background: var(--accent); color: var(--accent-fg); }
+  input { accent-color: var(--accent); }
+  .dot { width: 22px; height: 22px; padding: 0; } .dot[aria-pressed=true] { outline: 2px solid var(--fg); outline-offset: 2px; }
+  #rows button { display: block; width: 100%; margin: 6px 0; }
+  #menu { position: fixed; width: 220px; padding: 10px; border-radius: 24px; -webkit-backdrop-filter: blur(14px) saturate(1.7); backdrop-filter: blur(14px) saturate(1.7); }
+  #menu button { display: block; width: 100%; }
+  [hidden] { display: none !important; }
+</style></head><body>
+<canvas></canvas>
+<main id="card">
+  <h1></h1><p>Right-click anywhere for the menu.</p>
+  <div class="row"><button id="go">Click me</button><span id="count">Clicked 0 times</span></div>
+  <div class="row"><button id="real">Real glass</button><button id="clear">Clear glass</button><button id="mode"></button></div>
+  <div class="row"><input id="tint" type="range" min="0" max="0.9" step="0.01"><span>Tint</span></div>
+  <div class="row" id="dots"></div>
+  <div id="rows"></div>
+</main>
+<div id="menu" role="menu" hidden></div>
+<script id="tokens" type="application/json">/*TOKENS*/</script>
+<script id="app" type="application/json">/*APP*/</script>
+<script id="wgsl" type="x-shader/wgsl">/*WGSL*/</script>
+<script type="module">
+const read = (id) => document.getElementById(id), data = (id) => JSON.parse(read(id).textContent)
+const { glass, palettes } = data('tokens'), app = data('app')
+const state = { palette: 0, clear: false, clicks: 0, tint: null, row: 0 }
+const colours = () => palettes[state.palette]
+const fill = () => state.clear ? glass.clear_fill : state.tint ?? (colours().mode === 'dark' ? glass.fill_dark : glass.fill_light)
+const toggleMode = () => { const id = colours().id, twin = id.endsWith('-light') ? id.slice(0, -6) : id + '-light'; const i = palettes.findIndex((p) => p.id === twin); if (i >= 0) Object.assign(state, { palette: i, tint: null }) }
+const nextColour = () => { const same = palettes.map((p, i) => [p, i]).filter(([p]) => p.mode === colours().mode).map(([, i]) => i); state.palette = same[(same.indexOf(state.palette) + 1) % same.length] }
+const actions = [nextColour, toggleMode, () => { state.clear = !state.clear }, () => Object.assign(state, { palette: 0, clear: false, clicks: 0, tint: null, row: 0 }), () => window.close()]
+const card = read('card'), menu = read('menu'), el = (text, click) => { const b = document.createElement('button'); b.textContent = text; b.onclick = click; return b }
+
+document.querySelector('h1').textContent = app.title
+app.rows.forEach((r, i) => read('rows').append(el(r, () => { state.row = i; render() })))
+app.menu.slice(0, 4).forEach((m, i) => menu.append(el(m, () => { actions[i](); menu.hidden = true; render() }))) // a page cannot close its own tab, so no Quit
+read('go').onclick = () => { state.clicks++; render() }
+read('real').onclick = () => { state.clear = false; render() }
+read('clear').onclick = () => { state.clear = true; render() }
+read('mode').onclick = () => { toggleMode(); render() }
+read('tint').oninput = (e) => { state.tint = +e.target.value; render() }
+addEventListener('contextmenu', (e) => { e.preventDefault(); menu.hidden = false; menu.style.left = Math.min(e.clientX, innerWidth - 228) + 'px'; menu.style.top = Math.min(e.clientY, innerHeight - menu.offsetHeight - 8) + 'px' })
+addEventListener('pointerdown', (e) => { if (e.button === 0 && !menu.contains(e.target)) menu.hidden = true })
+addEventListener('keydown', (e) => { if (e.key === 'Escape') menu.hidden = true })
+
+function render() {
+  const p = colours(), css = document.documentElement.style
+  for (const [k, v] of Object.entries({ fg: p.fg, muted: p.muted, accent: p.accent, 'accent-fg': p.accent_fg, soft: p.mode === 'dark' ? 'rgb(255 255 255 / .11)' : 'rgb(0 0 0 / .06)' })) css.setProperty('--' + k, v)
+  document.body.style.background = p.bg
+  read('count').textContent = `Clicked ${state.clicks} times`
+  read('mode').textContent = p.mode === 'dark' ? 'Light' : 'Dark'
+  read('real').ariaPressed = String(!state.clear); read('clear').ariaPressed = String(state.clear)
+  read('tint').value = fill(); read('tint').disabled = state.clear
+  read('dots').replaceChildren(...palettes.map((q, i) => [q, i]).filter(([q]) => q.mode === p.mode).map(([q, i]) => { const d = el('', () => { Object.assign(state, { palette: i, tint: null }); render() }); d.className = 'dot'; d.style.background = q.accent; d.ariaPressed = String(i === state.palette); d.ariaLabel = q.id; return d }))
+  ;[...read('rows').children].forEach((b, i) => { b.ariaPressed = String(i === state.row) })
+}
+render()
+
+// --- the shared shader -----------------------------------------------------
+async function start() {
+  const adapter = await navigator.gpu?.requestAdapter()
+  if (!adapter) throw new Error('WebGPU is not available in this browser')
+  const device = await adapter.requestDevice(), canvas = document.querySelector('canvas'), ctx = canvas.getContext('webgpu'), format = navigator.gpu.getPreferredCanvasFormat()
+  ctx.configure({ device, format })
+  const module = device.createShaderModule({ code: read('wgsl').textContent })
+  const layout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: 2, buffer: {} }, { binding: 1, visibility: 2, texture: {} }, { binding: 2, visibility: 2, texture: {} }, { binding: 3, visibility: 2, sampler: {} }] })
+  const pipe = (entryPoint) => device.createRenderPipeline({ layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }), vertex: { module, entryPoint: 'vs_full' }, fragment: { module, entryPoint, targets: [{ format }] } })
+  const [scene, blur, over] = ['fs_scene', 'fs_blur', 'fs_glass'].map(pipe), sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
+  let size = '', tex
+  const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).concat(1)
+  const frame = (ms) => {
+    const scale = devicePixelRatio, w = Math.round(innerWidth * scale), h = Math.round(innerHeight * scale)
+    if (size !== w + 'x' + h) {
+      size = w + 'x' + h; canvas.width = w; canvas.height = h
+      tex?.forEach((t) => t.destroy())
+      tex = [0, 1, 2, 3].map(() => device.createTexture({ size: [w, h], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING }))
+    }
+    const [sc, a, soft, none] = tex, enc = device.createCommandEncoder(), p = colours()
+    const pass = (pipeline, target, sharp, blurred, panels = [], dir = [0, 0]) => {
+      const u = new Float32Array(24 + 8 * 8)
+      u.set([w, h, ms / 1000, scale, ...rgb(p.bg), ...rgb(p.accent), ...rgb(p.surface), glass.saturation, glass.brightness, glass.ior, panels.length, ...dir, 0, 0])
+      panels.forEach((x, i) => u.set(x, 24 + i * 8))
+      const buffer = device.createBuffer({ size: u.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
+      device.queue.writeBuffer(buffer, 0, u)
+      const bind = device.createBindGroup({ layout, entries: [{ binding: 0, resource: { buffer } }, { binding: 1, resource: sharp.createView() }, { binding: 2, resource: blurred.createView() }, { binding: 3, resource: sampler }] })
+      const r = enc.beginRenderPass({ colorAttachments: [{ view: target.createView(), loadOp: 'clear', storeOp: 'store' }] })
+      r.setPipeline(pipeline); r.setBindGroup(0, bind); r.draw(3); r.end()
+    }
+    const panel = (node, radius, amount) => { const b = node.getBoundingClientRect(); return [b.x * scale, b.y * scale, b.width * scale, b.height * scale, radius * scale, amount, 0, 0] }
+    const step = (state.clear ? glass.clear_blur : glass.blur) * scale / 6
+    const panels = [panel(card, glass.card_radius, fill())]
+    if (!menu.hidden) panels.push(panel(menu, glass.menu_radius, Math.min(fill() + 0.2, 0.9)))
+    pass(scene, sc, none, none)
+    pass(blur, a, sc, none, [], [step, 0])
+    pass(blur, soft, a, none, [], [0, step])
+    pass(over, ctx.getCurrentTexture(), sc, soft, panels)
+    device.queue.submit([enc.finish()])
+    requestAnimationFrame(frame)
+  }
+  requestAnimationFrame(frame)
+}
+start().catch((e) => { document.querySelector('p').textContent = e.message + ', so there is no glass here.'; card.style.background = 'rgb(127 127 127 / .15)' })
+</script></body></html>

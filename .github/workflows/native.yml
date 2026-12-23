@@ -1,0 +1,62 @@
+name: Native tryouts
+on:
+  push:
+    paths: ['native/**', '.github/workflows/native.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: System packages
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang-19 lld-19 pkg-config mesa-vulkan-drivers xvfb xdotool imagemagick \
+            libwayland-dev libxcb1-dev libxcb-randr0-dev libxkbcommon-dev libxkbcommon-x11-0 libharfbuzz-dev libfontconfig-dev libfreetype-dev libdbus-1-dev
+      - name: wgpu-native 29 (for Blood's pkg/ui)
+        run: |
+          curl -fsSLO https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.0.0/wgpu-linux-x86_64-release.zip
+          echo "cf614af80f23c6364a13f6569e7ae4ca7367ebf6062e3d3d6e80e205264636b4  wgpu-linux-x86_64-release.zip" | sha256sum -c
+          unzip -q wgpu-linux-x86_64-release.zip -d /tmp/wgpu
+          sudo cp -r /tmp/wgpu/include/webgpu /usr/local/include/
+          sudo cp /tmp/wgpu/lib/libwgpu_native.so /usr/local/lib/
+          sudo ldconfig
+      - name: Build Rust (egui) and Slint
+        working-directory: native
+        run: |
+          (cd rust && cargo build --release)
+          (cd slint && cargo build --release)
+      - name: Build Blood
+        working-directory: native/blood
+        run: |
+          curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.19/tools/install/install.sh
+          sh install.sh --version 0.0.19
+          export PATH="$HOME/.blood/bin:$PATH"
+          blood pkg fetch
+          BLOOD_CC=clang-19 BLOOD_CPU=x86-64-v2 blood build turbo.main -o turbo-blood
+      - name: Package
+        working-directory: native
+        run: |
+          mkdir -p out/turbo-native
+          cp rust/target/release/turbo-glass slint/target/release/turbo-slint blood/turbo-blood /usr/local/lib/libwgpu_native.so out/turbo-native/
+          printf '#!/bin/sh\nd=$(dirname "$(readlink -f "$0")")\nLD_LIBRARY_PATH="$d" exec "$d/turbo-blood" "$@"\n' > out/turbo-native/run-blood.sh
+          chmod +x out/turbo-native/*
+          tar -czf out/turbo-native-linux-x86_64.tar.gz -C out turbo-native
+      - name: Screenshots (software GPU)
+        working-directory: native
+        run: |
+          mkdir -p shots
+          ./screenshot.sh shots/egui out/turbo-native/turbo-glass 560 250 || echo "::warning::egui exited early"
+          ./screenshot.sh shots/slint out/turbo-native/turbo-slint 560 500 || echo "::warning::slint exited early"
+          ./screenshot.sh shots/blood out/turbo-native/run-blood.sh 560 250 || echo "::warning::blood exited early"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: turbo-native-linux-x86_64
+          path: native/out/turbo-native-linux-x86_64.tar.gz
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: native/shots
