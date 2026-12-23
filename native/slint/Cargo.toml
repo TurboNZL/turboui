@@ -13,3 +13,5 @@ slint-build = "1"
 [profile.release]
 lto = "thin"
 strip = true
+
+[workspace] # not part of the turboui workspace
