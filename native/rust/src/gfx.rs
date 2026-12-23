@@ -1,6 +1,7 @@
 //! The GPU side: backdrop, blur, glass, controls, then the same again for the menu so its glass bends the page under it.
 
-use crate::ui::{self, State};
+use crate::kit::{self, Kit};
+use crate::ui::{self, State, Theme};
 use bytemuck::{Pod, Zeroable};
 use egui::{Color32, Rect};
 
@@ -38,7 +39,7 @@ pub fn device(instance: &wgpu::Instance, surface: Option<&wgpu::Surface>) -> (wg
 #[derive(Clone, Copy)]
 enum Read { Nothing, Scene, BlurA, SceneSoft, Under, UnderSoft }
 
-struct Textures { scene: wgpu::TextureView, blur_a: wgpu::TextureView, soft: wgpu::TextureView, under: wgpu::TextureView, under_soft: wgpu::TextureView, none: wgpu::TextureView }
+struct Textures { under_tex: wgpu::Texture, menu_tex: wgpu::Texture, scene: wgpu::TextureView, blur_a: wgpu::TextureView, soft: wgpu::TextureView, under: wgpu::TextureView, under_soft: wgpu::TextureView, none: wgpu::TextureView }
 
 pub struct Gfx {
     pub device: wgpu::Device,
@@ -53,9 +54,10 @@ pub struct Gfx {
     textures: Textures,
     base: egui_wgpu::Renderer,
     menu: egui_wgpu::Renderer,
+    kit: Kit,
 }
 
-fn texture(device: &wgpu::Device, format: wgpu::TextureFormat, [w, h]: [u32; 2], extra: wgpu::TextureUsages) -> wgpu::Texture {
+pub fn texture(device: &wgpu::Device, format: wgpu::TextureFormat, [w, h]: [u32; 2], extra: wgpu::TextureUsages) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: None,
         size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
@@ -70,7 +72,9 @@ fn texture(device: &wgpu::Device, format: wgpu::TextureFormat, [w, h]: [u32; 2],
 
 fn textures(device: &wgpu::Device, format: wgpu::TextureFormat, size: [u32; 2]) -> Textures {
     let t = || texture(device, format, size, wgpu::TextureUsages::empty()).create_view(&Default::default());
-    Textures { scene: t(), blur_a: t(), soft: t(), under: t(), under_soft: t(), none: t() }
+    let under_tex = texture(device, format, size, wgpu::TextureUsages::COPY_SRC);
+    let menu_tex = texture(device, format, size, wgpu::TextureUsages::COPY_SRC);
+    Textures { scene: t(), blur_a: t(), soft: t(), under: under_tex.create_view(&Default::default()), under_soft: t(), none: t(), under_tex, menu_tex }
 }
 
 impl Gfx {
@@ -105,6 +109,7 @@ impl Gfx {
             blur: pipeline("fs_blur"),
             glass: pipeline("fs_glass"),
             textures: textures(&device, format, [w, h]),
+            kit: Kit::new(&device, format),
             base: egui_wgpu::Renderer::new(&device, format, Default::default()),
             menu: egui_wgpu::Renderer::new(&device, format, Default::default()),
             size: [w, h],
@@ -157,7 +162,7 @@ impl Gfx {
         let p = state.colours();
         let rgb = |c: Color32| [c.r() as f32 / 255.0, c.g() as f32 / 255.0, c.b() as f32 / 255.0, 1.0];
         let [w, h] = self.size.map(|v| v as f32);
-        let panel = |r: Rect, radius: f32, fill: f32| Panel { rect: [r.min.x * scale, r.min.y * scale, r.width() * scale, r.height() * scale], look: [radius * scale, fill, 0.0, 0.0] };
+        let panel = |r: Rect, radius: f32, fill: f32, belt: f32, opacity: f32| Panel { rect: [r.min.x * scale, r.min.y * scale, r.width() * scale, r.height() * scale], look: [radius * scale, fill, belt, opacity] };
         let step = ui::glass(if state.clear { "clear_blur" } else { "blur" }) * scale / 6.0;
         let frame = |panels: &[Panel], dir: [f32; 2]| {
             let mut all = [Panel::default(); 8];
@@ -172,9 +177,14 @@ impl Gfx {
                 panels: all,
             }
         };
-        let card = [panel(state.card_rect, ui::glass("card_radius"), state.fill())];
+        let theme = state.theme;
+        let fill = if theme == Theme::Ours { state.fill() } else { 0.0 };
+        let card: Vec<Panel> = (theme == Theme::Ours).then(|| panel(state.card_rect, ui::glass("card_radius"), fill, 1.0, state.card_alpha)).into_iter().collect();
         // the menu holds text over text, so it is filled more than the card
-        let pop: Vec<Panel> = state.menu.map(|_| panel(state.menu_rect, ui::glass("menu_radius"), (state.fill() + 0.2).min(0.9))).into_iter().collect();
+        let pop: Vec<Panel> = (theme == Theme::Ours && state.menu_alpha > 0.0).then(|| panel(state.menu_drawn, ui::glass("menu_radius"), (fill + 0.2).min(0.9), 0.0, state.menu_alpha)).into_iter().collect();
+        let kit_panel = |r: Rect, radius: f32, opacity: f32| kit::Panel { rect: [r.min.x * scale, r.min.y * scale, r.width() * scale, r.height() * scale], radius, opacity, dark: p.dark, page: [rgb(p.bg)[0], rgb(p.bg)[1], rgb(p.bg)[2]] };
+        let kit_card = (theme == Theme::Kit).then(|| kit_panel(state.card_rect, 24.0, state.card_alpha));
+        let kit_menu = (theme == Theme::Kit && state.menu_alpha > 0.0).then(|| kit_panel(state.menu_drawn, 24.0, state.menu_alpha));
 
         let mut enc = self.device.create_command_encoder(&Default::default());
         let t = &self.textures;
@@ -182,13 +192,21 @@ impl Gfx {
         self.pass(&mut enc, &self.blur, &t.blur_a, Read::Scene, frame(&[], [step, 0.0]));
         self.pass(&mut enc, &self.blur, &t.soft, Read::BlurA, frame(&[], [0.0, step]));
         self.pass(&mut enc, &self.glass, &t.under, Read::SceneSoft, frame(&card, [0.0; 2]));
+        if let Some(k) = &kit_card {
+            // the kit looks at a copy of the backdrop, not at the picture it is drawing into
+            self.pass(&mut enc, &self.glass, &t.menu_tex.create_view(&Default::default()), Read::SceneSoft, frame(&[], [0.0; 2]));
+            self.kit.draw(&self.device, &mut enc, &t.under, &t.menu_tex, self.size, scale, k);
+        }
 
         let screen = egui_wgpu::ScreenDescriptor { size_in_pixels: self.size, pixels_per_point: scale };
         let under = self.textures.under.clone();
         draw_egui(&self.device, &self.queue, &mut self.base, &mut enc, &under, base.0, page.shapes, &page.textures_delta, &screen);
 
         let t = &self.textures;
-        if pop.is_empty() {
+        if let Some(k) = &kit_menu {
+            self.pass(&mut enc, &self.glass, target, Read::Under, frame(&[], [0.0; 2]));
+            self.kit.draw(&self.device, &mut enc, target, &t.under_tex, self.size, scale, k);
+        } else if pop.is_empty() {
             self.pass(&mut enc, &self.glass, target, Read::Under, frame(&[], [0.0; 2]));
         } else {
             self.pass(&mut enc, &self.blur, &t.blur_a, Read::Under, frame(&[], [step, 0.0]));
@@ -201,7 +219,7 @@ impl Gfx {
     }
 }
 
-fn begin<'a>(enc: &'a mut wgpu::CommandEncoder, view: &'a wgpu::TextureView, load: wgpu::LoadOp<wgpu::Color>) -> wgpu::RenderPass<'a> {
+pub fn begin<'a>(enc: &'a mut wgpu::CommandEncoder, view: &'a wgpu::TextureView, load: wgpu::LoadOp<wgpu::Color>) -> wgpu::RenderPass<'a> {
     enc.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: None,
         color_attachments: &[Some(wgpu::RenderPassColorAttachment { view, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load, store: wgpu::StoreOp::Store } })],
@@ -235,9 +253,11 @@ pub fn render_png(path: &str, state: &mut State) {
     let out = texture(&gfx.device, format, [w, h], wgpu::TextureUsages::COPY_SRC);
     let view = out.create_view(&Default::default());
     let ctx = (egui::Context::default(), egui::Context::default());
-    let input = || egui::RawInput { screen_rect: Some(Rect::from_min_size(Default::default(), egui::vec2(w as f32, h as f32))), ..Default::default() };
-    for _ in 0..3 {
-        gfx.frame(&view, state, (&ctx.0, input()), (&ctx.1, input()), 1.0, 3.0);
+    ui::fonts(&ctx.0);
+    ui::fonts(&ctx.1);
+    let input = |t: f64| egui::RawInput { time: Some(t), screen_rect: Some(Rect::from_min_size(Default::default(), egui::vec2(w as f32, h as f32))), ..Default::default() };
+    for t in [0.0, 5.0, 10.0] {
+        gfx.frame(&view, state, (&ctx.0, input(t)), (&ctx.1, input(t)), 1.0, 3.0);
     }
     let row = (w * 4).next_multiple_of(256);
     let buffer = gfx.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: (row * h) as u64, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });

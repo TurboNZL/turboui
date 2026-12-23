@@ -6,7 +6,7 @@
 
 struct Panel {
   rect: vec4f,  // x, y, width, height in pixels
-  look: vec4f,  // corner radius, fill amount, unused, unused
+  look: vec4f,  // corner radius, fill amount, travelling rim light (0 or 1), opacity
 }
 struct Frame {
   size: vec4f,      // width, height, time in seconds, pixel scale
@@ -86,6 +86,21 @@ fn displacement(t: f32, bezel: f32) -> f32 {
   return (h * 0.5 + h * height) * tan(a1 - a2);
 }
 
+// one light on the travelling band: a peak at `at` px, repeating every `period` px
+fn glint(x: f32, period: f32, at: f32, width: f32) -> f32 {
+  let d = (fract((x - at) / period + 0.5) - 0.5) * period;
+  return exp(-pow(d / width, 2.0));
+}
+
+// Liquid's "lit texture" that rolls round the rim: two bands of different lengths that drift in and out of step (themes/liquid, lg-belt)
+fn belt(x: f32, time: f32) -> f32 {
+  let a = x - time * 1130.0 / 56.0;
+  let b = x - time * 770.0 / 56.0;
+  let one = 0.9 * glint(a, 1130.0, 120.0, 40.0) + 0.5 * glint(a, 1130.0, 566.0, 40.0) + 0.8 * glint(a, 1130.0, 840.0, 45.0);
+  let two = 0.55 * glint(b, 770.0, 180.0, 36.0) + 0.7 * glint(b, 770.0, 500.0, 32.0);
+  return clamp(one + two, 0.0, 1.0);
+}
+
 @fragment
 fn fs_glass(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let uv = pos.xy / u.size.xy;
@@ -98,7 +113,7 @@ fn fs_glass(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let s = rounded(pos.xy - panel.rect.xy - half, half, min(panel.look.x, min(half.x, half.y)));
     let inside = clamp(0.5 - s.x, 0.0, 1.0);
     // soft shadow outside
-    c *= 1.0 - 0.28 * exp(-max(s.x, 0.0) / (10.0 * scale)) * (1.0 - inside);
+    c *= 1.0 - 0.28 * panel.look.w * exp(-max(s.x, 0.0) / (10.0 * scale)) * (1.0 - inside);
     if (inside <= 0.0) { continue; }
     let depth = -s.x;
     let bezel = clamp(min(panel.rect.z, panel.rect.w) * 0.22, 8.0 * scale, 28.0 * scale);
@@ -114,7 +129,15 @@ fn fs_glass(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let d = depth / scale;
     let line = exp(-pow(d / 1.05, 2.0)) + 0.16 * exp(-pow(d / 5.0, 2.0));
     g = mix(g, vec3f(1.0), clamp(line * lobe, 0.0, 1.0));
-    c = mix(c, g, inside);
+    if (panel.look.z > 0.0 && d < 2.0) {
+      // top and bottom edges only, running opposite ways, faded out before the rounded ends
+      let x = (pos.x - panel.rect.x) / scale;
+      let w = panel.rect.z / scale;
+      let ends = clamp(min(x, w - x) / 44.0, 0.0, 1.0);
+      let run = select(belt(w - x, u.size.z), belt(x, u.size.z), pos.y < panel.rect.y + half.y);
+      g = mix(g, vec3f(1.0), run * ends * panel.look.z);
+    }
+    c = mix(c, g, inside * panel.look.w);
   }
   return vec4f(c, 1.0);
 }

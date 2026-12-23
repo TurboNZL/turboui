@@ -28,28 +28,42 @@ jobs:
         run: |
           (cd rust && cargo build --release)
           (cd slint && cargo build --release)
-      - name: Build Blood
-        working-directory: native/blood
+      - name: Build Blood (inside its own repository)
         run: |
           curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.19/tools/install/install.sh
           sh install.sh --version 0.0.19
           export PATH="$HOME/.blood/bin:$PATH"
-          blood pkg fetch
-          BLOOD_CC=clang-19 BLOOD_CPU=x86-64-v2 blood build turbo.main -o turbo-blood
+          git clone -q --depth 1 --branch v0.0.19 https://github.com/anomalyco/blood /tmp/blood
+          mkdir -p /tmp/blood/apps/turbo
+          cp native/blood/package.blood native/blood/main.blood native/blood/tokens.blood /tmp/blood/apps/turbo/
+          cd /tmp/blood
+          BLOOD_CC=clang-19 BLOOD_CPU=x86-64-v2 blood build turbo.main -o "$GITHUB_WORKSPACE/native/blood/turbo-blood"
       - name: Package
         working-directory: native
         run: |
-          mkdir -p out/turbo-native
-          cp rust/target/release/turbo-glass slint/target/release/turbo-slint blood/turbo-blood /usr/local/lib/libwgpu_native.so out/turbo-native/
-          printf '#!/bin/sh\nd=$(dirname "$(readlink -f "$0")")\nLD_LIBRARY_PATH="$d" exec "$d/turbo-blood" "$@"\n' > out/turbo-native/run-blood.sh
-          chmod +x out/turbo-native/*
+          d=out/turbo-native
+          mkdir -p $d/fonts
+          cp rust/target/release/turbo-glass slint/target/release/turbo-slint blood/turbo-blood /usr/local/lib/libwgpu_native.so $d/
+          cp shared/fonts/Roboto-*.ttf shared/fonts/README.txt $d/fonts/
+          cp shared/kit/LICENSE $d/LICENSE-kit-glass
+          # pkg/ui asks fontconfig for "sans-serif": point that at the bundled Roboto
+          cat > $d/run-blood.sh <<'RUN'
+          #!/bin/sh
+          d=$(dirname "$(readlink -f "$0")")
+          conf=$(mktemp)
+          printf '<?xml version="1.0"?><fontconfig><dir>%s/fonts</dir><alias binding="strong"><family>sans-serif</family><prefer><family>Roboto</family></prefer></alias><include ignore_missing="yes">/etc/fonts/fonts.conf</include></fontconfig>' "$d" > "$conf"
+          FONTCONFIG_FILE="$conf" LD_LIBRARY_PATH="$d" "$d/turbo-blood" "$@"
+          s=$?; rm -f "$conf"; exit $s
+          RUN
+          chmod +x $d/turbo-glass $d/turbo-slint $d/turbo-blood $d/run-blood.sh
           tar -czf out/turbo-native-linux-x86_64.tar.gz -C out turbo-native
       - name: Screenshots (software GPU)
         working-directory: native
         run: |
           mkdir -p shots
+          for n in 1 2 3; do out/turbo-native/turbo-glass --look $n --menu 600,260 --png shots/egui-look$n.png || echo "::warning::look $n failed"; done
           ./screenshot.sh shots/egui out/turbo-native/turbo-glass 560 250 || echo "::warning::egui exited early"
-          ./screenshot.sh shots/slint out/turbo-native/turbo-slint 560 500 || echo "::warning::slint exited early"
+          ./screenshot.sh shots/slint out/turbo-native/turbo-slint 560 530 || echo "::warning::slint exited early"
           ./screenshot.sh shots/blood out/turbo-native/run-blood.sh 560 250 || echo "::warning::blood exited early"
       - uses: actions/upload-artifact@v4
         with:

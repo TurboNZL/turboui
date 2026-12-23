@@ -1,4 +1,4 @@
-//! The Slint version: the markup is in ui/app.slint; this file feeds it the shared tokens and app description.
+//! The Slint version (M3 Expressive): the markup is in ui/app.slint; this file feeds it the shared tokens and app description.
 
 use serde_json::Value;
 use slint::{Color, ModelRc, SharedString, VecModel};
@@ -10,8 +10,6 @@ slint::include_modules!();
 #[derive(Default, Clone, Copy)]
 struct State {
     palette: usize,
-    clear: bool,
-    tint: Option<f32>,
 }
 
 fn colour(p: &Value, key: &str) -> Color {
@@ -27,7 +25,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let ui = Main::new()?;
     ui.set_app_title(app["title"].as_str().unwrap_or("Turbo").into());
     ui.set_rows(words("rows"));
-    ui.set_menu_items(words("menu"));
+    ui.set_menu_items(words("menu_solid"));
 
     let state = Rc::new(RefCell::new(State::default()));
     let show = {
@@ -37,18 +35,22 @@ fn main() -> Result<(), slint::PlatformError> {
             let s = *state.borrow();
             let all = tokens["palettes"].as_array().expect("palettes");
             let p = &all[s.palette];
-            let dark = p["mode"] == "dark";
-            let glass = |k: &str| tokens["glass"][k].as_f64().unwrap_or(0.0) as f32;
-            ui.set_bg(colour(p, "bg"));
-            ui.set_surface(colour(p, "surface"));
-            ui.set_fg(colour(p, "fg"));
-            ui.set_muted(colour(p, "muted"));
-            ui.set_accent(colour(p, "accent"));
-            ui.set_accent_fg(colour(p, "accent_fg"));
-            ui.set_dark(dark);
-            ui.set_clear(s.clear);
+            let m3 = ui.global::<M3>();
+            m3.set_bg(colour(p, "bg"));
+            m3.set_fg(colour(p, "fg"));
+            m3.set_muted(colour(p, "muted"));
+            m3.set_accent(colour(p, "accent"));
+            m3.set_accent_fg(colour(p, "accent_fg"));
+            let tone = &p["m3e"];
+            m3.set_pc(colour(tone, "pc"));
+            m3.set_on_pc(colour(tone, "on_pc"));
+            m3.set_sc(colour(tone, "sc"));
+            m3.set_on_sc(colour(tone, "on_sc"));
+            m3.set_s1(colour(tone, "s1"));
+            m3.set_s2(colour(tone, "s2"));
+            m3.set_s3(colour(tone, "s3"));
+            ui.set_dark(p["mode"] == "dark");
             ui.set_palette(s.palette as i32);
-            ui.set_fill(if s.clear { glass("clear_fill") } else { s.tint.unwrap_or(glass(if dark { "fill_dark" } else { "fill_light" })) });
             let swatches: VecModel<Swatch> = all.iter().enumerate().filter(|(_, q)| q["mode"] == p["mode"]).map(|(i, q)| Swatch { colour: colour(q, "accent"), index: i as i32 }).collect();
             ui.set_swatches(ModelRc::new(swatches));
         }
@@ -58,14 +60,7 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.on_pick_palette({
         let (state, show) = (state.clone(), show.clone());
         move |i| {
-            *state.borrow_mut() = State { palette: i as usize, tint: None, ..*state.borrow() };
-            show();
-        }
-    });
-    ui.on_tint({
-        let (state, show) = (state.clone(), show.clone());
-        move |v| {
-            state.borrow_mut().tint = Some(v);
+            state.borrow_mut().palette = i as usize;
             show();
         }
     });
@@ -79,12 +74,9 @@ fn main() -> Result<(), slint::PlatformError> {
                 1 => {
                     let id = all[s.palette]["id"].as_str().unwrap_or("");
                     let twin = id.strip_suffix("-light").map(str::to_string).unwrap_or_else(|| format!("{id}-light"));
-                    if let Some(i) = all.iter().position(|p| p["id"] == twin.as_str()) {
-                        (s.palette, s.tint) = (i, None);
-                    }
+                    s.palette = all.iter().position(|p| p["id"] == twin.as_str()).unwrap_or(s.palette);
                 }
-                2 => s.clear = !s.clear,
-                3 => {
+                2 => {
                     s = State::default();
                     if let Some(ui) = weak.upgrade() {
                         ui.set_clicks(0);

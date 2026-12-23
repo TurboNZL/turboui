@@ -1,0 +1,8 @@
+{
+  "source": "turboengine themes/themes/liquid/style.css",
+  "dur_ms": 180, "ease": [0.32, 0.72, 0, 1], "spring": [0.34, 1.56, 0.64, 1], "out_ease": [0.22, 1, 0.36, 1],
+  "press_scale": 0.93, "press_ms": 100, "release_ms": 360, "glow_ms": 260,
+  "card_in_ms": 420, "card_in_y": 18, "card_in_scale": 0.97,
+  "menu_in_ms": 300, "menu_from_scale": 0.6, "menu_out_ms": 200, "menu_to_scale": 0.7,
+  "indicator_ms": 420, "belt_seconds": 56
+}

@@ -2,38 +2,36 @@
 namespace turbo
 
 @derive(Copy)
-pub struct Palette { dark: bool, twin: u64, bg: u32, surface: u32, fg: u32, muted: u32, accent: u32, accent_fg: u32 }
+pub struct Palette { dark: bool, twin: u64, bg: u32, surface: u32, fg: u32, muted: u32, accent: u32, accent_fg: u32, pc: u32, on_pc: u32, sc: u32, on_sc: u32, s1: u32, s2: u32, s3: u32 }
 
 pub const PALETTES: [Palette; 22] = [
-    Palette { dark: true, twin: 3u64, bg: 0x120e15u32, surface: 0x1d1723u32, fg: 0xf2f0f5u32, muted: 0xada0bau32, accent: 0xa855f7u32, accent_fg: 0x1a0f24u32 },
-    Palette { dark: true, twin: 5u64, bg: 0x12191cu32, surface: 0x1b252au32, fg: 0xeff3f5u32, muted: 0xa0b2bau32, accent: 0xf07256u32, accent_fg: 0x0f1d24u32 },
-    Palette { dark: true, twin: 4u64, bg: 0x111218u32, surface: 0x1b1c25u32, fg: 0xf0f1f4u32, muted: 0xa0a4bau32, accent: 0x4e81efu32, accent_fg: 0xffffffu32 },
-    Palette { dark: false, twin: 0u64, bg: 0xf7f5fau32, surface: 0xffffffu32, fg: 0x0f1729u32, muted: 0x61536eu32, accent: 0x8a26e8u32, accent_fg: 0xffffffu32 },
-    Palette { dark: false, twin: 2u64, bg: 0xf5f7f9u32, surface: 0xffffffu32, fg: 0x0f1729u32, muted: 0x535c6eu32, accent: 0x1b4bbbu32, accent_fg: 0xffffffu32 },
-    Palette { dark: false, twin: 1u64, bg: 0xf9f6f1u32, surface: 0xfefefdu32, fg: 0x0f1729u32, muted: 0x6e6553u32, accent: 0xc1381fu32, accent_fg: 0xffffffu32 },
-    Palette { dark: true, twin: 15u64, bg: 0x000000u32, surface: 0x101010u32, fg: 0xf2f2f2u32, muted: 0xadadadu32, accent: 0x0dccf2u32, accent_fg: 0xffffffu32 },
-    Palette { dark: true, twin: 16u64, bg: 0x161622u32, surface: 0x202031u32, fg: 0xcdd6f4u32, muted: 0xa6adc9u32, accent: 0xc298f6u32, accent_fg: 0x0f0f24u32 },
-    Palette { dark: true, twin: 17u64, bg: 0x04150au32, surface: 0x072214u32, fg: 0x35ff75u32, muted: 0x20b351u32, accent: 0x35ff75u32, accent_fg: 0x04150au32 },
-    Palette { dark: true, twin: 18u64, bg: 0x000000u32, surface: 0x0f0f0fu32, fg: 0xffffffu32, muted: 0x9a9a9au32, accent: 0xee4e22u32, accent_fg: 0xffffffu32 },
-    Palette { dark: false, twin: 11u64, bg: 0xfef7ffu32, surface: 0xf7f2fau32, fg: 0x1d1b20u32, muted: 0x49454fu32, accent: 0x6750a3u32, accent_fg: 0xffffffu32 },
-    Palette { dark: true, twin: 10u64, bg: 0x141218u32, surface: 0x211f26u32, fg: 0xe6e0e9u32, muted: 0xcac4d0u32, accent: 0xd0bcffu32, accent_fg: 0x391e72u32 },
-    Palette { dark: true, twin: 19u64, bg: 0x0a0a0au32, surface: 0x141414u32, fg: 0xffffffu32, muted: 0xa0a0a0u32, accent: 0xffff64u32, accent_fg: 0x000000u32 },
-    Palette { dark: true, twin: 20u64, bg: 0x000000u32, surface: 0x121212u32, fg: 0xffffffu32, muted: 0xb3b3b3u32, accent: 0x1dd75eu32, accent_fg: 0x000000u32 },
-    Palette { dark: true, twin: 21u64, bg: 0x0f0f0fu32, surface: 0x0f0f0fu32, fg: 0xf1f1f1u32, muted: 0xaaaaaau32, accent: 0xff0033u32, accent_fg: 0xffffffu32 },
-    Palette { dark: false, twin: 6u64, bg: 0xf5f9fau32, surface: 0xffffffu32, fg: 0x0f1729u32, muted: 0x536a6eu32, accent: 0x098ba5u32, accent_fg: 0xffffffu32 },
-    Palette { dark: false, twin: 7u64, bg: 0xf7f4fau32, surface: 0xffffffu32, fg: 0x0f1729u32, muted: 0x60536eu32, accent: 0x7331c4u32, accent_fg: 0xffffffu32 },
-    Palette { dark: false, twin: 8u64, bg: 0xf1fff5u32, surface: 0xffffffu32, fg: 0x04150au32, muted: 0x536e5bu32, accent: 0x0c8a36u32, accent_fg: 0xffffffu32 },
-    Palette { dark: false, twin: 9u64, bg: 0xf5f5f5u32, surface: 0xfefefeu32, fg: 0x111111u32, muted: 0x6e5353u32, accent: 0xd63e14u32, accent_fg: 0xffffffu32 },
-    Palette { dark: false, twin: 12u64, bg: 0xffffffu32, surface: 0xffffffu32, fg: 0x0a0a0au32, muted: 0x6e5353u32, accent: 0xffef3au32, accent_fg: 0x000000u32 },
-    Palette { dark: false, twin: 13u64, bg: 0xffffffu32, surface: 0xffffffu32, fg: 0x121212u32, muted: 0x6e5353u32, accent: 0x169c45u32, accent_fg: 0xffffffu32 },
-    Palette { dark: false, twin: 14u64, bg: 0xffffffu32, surface: 0xffffffu32, fg: 0x0f0f0fu32, muted: 0x6e5353u32, accent: 0xe6002eu32, accent_fg: 0xffffffu32 },
+    Palette { dark: true, twin: 3u64, bg: 0x120e15u32, surface: 0x1d1723u32, fg: 0xf2f0f5u32, muted: 0xada0bau32, accent: 0xa855f7u32, accent_fg: 0x1a0f24u32, pc: 0x543873u32, on_pc: 0xefe0ffu32, sc: 0x3e4155u32, on_sc: 0xe0e5ffu32, s1: 0x1d1b20u32, s2: 0x28252cu32, s3: 0x35313au32 },
+    Palette { dark: true, twin: 5u64, bg: 0x12191cu32, surface: 0x1b252au32, fg: 0xeff3f5u32, muted: 0xa0b2bau32, accent: 0xf07256u32, accent_fg: 0x0f1d24u32, pc: 0x743021u32, on_pc: 0xffddd2u32, sc: 0x533b3eu32, on_sc: 0xffdbe1u32, s1: 0x211a18u32, s2: 0x2d2422u32, s3: 0x3b302du32 },
+    Palette { dark: true, twin: 4u64, bg: 0x111218u32, surface: 0x1b1c25u32, fg: 0xf0f1f4u32, muted: 0xa0a4bau32, accent: 0x4e81efu32, accent_fg: 0xffffffu32, pc: 0x2b457du32, on_pc: 0xd7e8ffu32, sc: 0x314553u32, on_sc: 0xcaedffu32, s1: 0x191c21u32, s2: 0x23272du32, s3: 0x2e333cu32 },
+    Palette { dark: false, twin: 0u64, bg: 0xf7f5fau32, surface: 0xffffffu32, fg: 0x0f1729u32, muted: 0x61536eu32, accent: 0x8a26e8u32, accent_fg: 0xffffffu32, pc: 0xe4d6ffu32, on_pc: 0x2d134cu32, sc: 0xdce0f2u32, on_sc: 0x1f234fu32, s1: 0xefedf3u32, s2: 0xe7e5edu32, s3: 0xdfdce7u32 },
+    Palette { dark: false, twin: 2u64, bg: 0xf5f7f9u32, surface: 0xffffffu32, fg: 0x0f1729u32, muted: 0x535c6eu32, accent: 0x1b4bbbu32, accent_fg: 0xffffffu32, pc: 0xcadfffu32, on_pc: 0x081f53u32, sc: 0xd3e4f0u32, on_sc: 0x002d4bu32, s1: 0xeceef3u32, s2: 0xe2e6eeu32, s3: 0xd9dee8u32 },
+    Palette { dark: false, twin: 1u64, bg: 0xf9f6f1u32, surface: 0xfefefdu32, fg: 0x0f1729u32, muted: 0x6e6553u32, accent: 0xc1381fu32, accent_fg: 0xffffffu32, pc: 0xffd0c5u32, on_pc: 0x490500u32, sc: 0xf1dbdeu32, on_sc: 0x481422u32, s1: 0xf3edebu32, s2: 0xede4e2u32, s3: 0xe8dbd8u32 },
+    Palette { dark: true, twin: 15u64, bg: 0x000000u32, surface: 0x101010u32, fg: 0xf2f2f2u32, muted: 0xadadadu32, accent: 0x0dccf2u32, accent_fg: 0xffffffu32, pc: 0x00536bu32, on_pc: 0xc3f1feu32, sc: 0x2b4847u32, on_sc: 0xc2f3f1u32, s1: 0x161d1fu32, s2: 0x1f282bu32, s3: 0x293539u32 },
+    Palette { dark: true, twin: 16u64, bg: 0x161622u32, surface: 0x202031u32, fg: 0xcdd6f4u32, muted: 0xa6adc9u32, accent: 0xc298f6u32, accent_fg: 0x0f0f24u32, pc: 0x543873u32, on_pc: 0xefe0ffu32, sc: 0x3e4155u32, on_sc: 0xe0e5ffu32, s1: 0x1d1b20u32, s2: 0x28252cu32, s3: 0x35313au32 },
+    Palette { dark: true, twin: 17u64, bg: 0x04150au32, surface: 0x072214u32, fg: 0x35ff75u32, muted: 0x20b351u32, accent: 0x35ff75u32, accent_fg: 0x04150au32, pc: 0x155627u32, on_pc: 0xd2f2d6u32, sc: 0x3f4631u32, on_sc: 0xe1eecau32, s1: 0x181d19u32, s2: 0x222823u32, s3: 0x2d352eu32 },
+    Palette { dark: true, twin: 18u64, bg: 0x000000u32, surface: 0x0f0f0fu32, fg: 0xffffffu32, muted: 0x9a9a9au32, accent: 0xee4e22u32, accent_fg: 0xffffffu32, pc: 0x74301fu32, on_pc: 0xffddd2u32, sc: 0x533b3eu32, on_sc: 0xffdbe0u32, s1: 0x211a18u32, s2: 0x2d2422u32, s3: 0x3b302du32 },
+    Palette { dark: false, twin: 11u64, bg: 0xfef7ffu32, surface: 0xf7f2fau32, fg: 0x1d1b20u32, muted: 0x49454fu32, accent: 0x6750a3u32, accent_fg: 0xffffffu32, pc: 0xdfd7ffu32, on_pc: 0x28154eu32, sc: 0xdae1f3u32, on_sc: 0x192550u32, s1: 0xeeeef3u32, s2: 0xe6e5edu32, s3: 0xdedce7u32 },
+    Palette { dark: true, twin: 10u64, bg: 0x141218u32, surface: 0x211f26u32, fg: 0xe6e0e9u32, muted: 0xcac4d0u32, accent: 0xd0bcffu32, accent_fg: 0x391e72u32, pc: 0x4f3a76u32, on_pc: 0xebe1ffu32, sc: 0x3c4155u32, on_sc: 0xdce6ffu32, s1: 0x1c1b20u32, s2: 0x27252du32, s3: 0x34313bu32 },
+    Palette { dark: true, twin: 19u64, bg: 0x0a0a0au32, surface: 0x141414u32, fg: 0xffffffu32, muted: 0xa0a0a0u32, accent: 0xffff64u32, accent_fg: 0x000000u32, pc: 0x4c4b00u32, on_pc: 0xeaebc5u32, sc: 0x4b412du32, on_sc: 0xf8e6c3u32, s1: 0x1c1c16u32, s2: 0x27271fu32, s3: 0x333429u32 },
+    Palette { dark: true, twin: 20u64, bg: 0x000000u32, surface: 0x121212u32, fg: 0xffffffu32, muted: 0xb3b3b3u32, accent: 0x1dd75eu32, accent_fg: 0x000000u32, pc: 0x155627u32, on_pc: 0xd2f2d6u32, sc: 0x3f4631u32, on_sc: 0xe1eecau32, s1: 0x181d19u32, s2: 0x222823u32, s3: 0x2d352eu32 },
+    Palette { dark: true, twin: 21u64, bg: 0x0f0f0fu32, surface: 0x0f0f0fu32, fg: 0xf1f1f1u32, muted: 0xaaaaaau32, accent: 0xff0033u32, accent_fg: 0xffffffu32, pc: 0x742e2du32, on_pc: 0xffdcd8u32, sc: 0x523b42u32, on_sc: 0xffdbe7u32, s1: 0x211a19u32, s2: 0x2d2423u32, s3: 0x3c2f2eu32 },
+    Palette { dark: false, twin: 6u64, bg: 0xf5f9fau32, surface: 0xffffffu32, fg: 0x0f1729u32, muted: 0x536a6eu32, accent: 0x098ba5u32, accent_fg: 0xffffffu32, pc: 0xb2e9f8u32, on_pc: 0x002d43u32, sc: 0xcfe7e6u32, on_sc: 0x003433u32, s1: 0xeaf0f1u32, s2: 0xdfe8ebu32, s3: 0xd4e1e5u32 },
+    Palette { dark: false, twin: 7u64, bg: 0xf7f4fau32, surface: 0xffffffu32, fg: 0x0f1729u32, muted: 0x60536eu32, accent: 0x7331c4u32, accent_fg: 0xffffffu32, pc: 0xe3d6ffu32, on_pc: 0x2c134du32, sc: 0xdce1f3u32, on_sc: 0x1d2450u32, s1: 0xefedf3u32, s2: 0xe7e5edu32, s3: 0xdfdce7u32 },
+    Palette { dark: false, twin: 8u64, bg: 0xf1fff5u32, surface: 0xffffffu32, fg: 0x04150au32, muted: 0x536e5bu32, accent: 0x0c8a36u32, accent_fg: 0xffffffu32, pc: 0xc4eac8u32, on_pc: 0x003000u32, sc: 0xdee4d2u32, on_sc: 0x222e00u32, s1: 0xebf0ecu32, s2: 0xe2e8e2u32, s3: 0xd8e1d8u32 },
+    Palette { dark: false, twin: 9u64, bg: 0xf5f5f5u32, surface: 0xfefefeu32, fg: 0x111111u32, muted: 0x6e5353u32, accent: 0xd63e14u32, accent_fg: 0xffffffu32, pc: 0xffd1c4u32, on_pc: 0x490600u32, sc: 0xf1dbddu32, on_sc: 0x481420u32, s1: 0xf3edebu32, s2: 0xede4e1u32, s3: 0xe8dbd7u32 },
+    Palette { dark: false, twin: 12u64, bg: 0xffffffu32, surface: 0xffffffu32, fg: 0x0a0a0au32, muted: 0x6e5353u32, accent: 0xffef3au32, accent_fg: 0x000000u32, pc: 0xe4e1b3u32, on_pc: 0x2d2400u32, sc: 0xeae0cfu32, on_sc: 0x3d2200u32, s1: 0xefefe9u32, s2: 0xe7e7deu32, s3: 0xdfdfd3u32 },
+    Palette { dark: false, twin: 13u64, bg: 0xffffffu32, surface: 0xffffffu32, fg: 0x121212u32, muted: 0x6e5353u32, accent: 0x169c45u32, accent_fg: 0xffffffu32, pc: 0xc4eac9u32, on_pc: 0x003002u32, sc: 0xdee4d2u32, on_sc: 0x212f00u32, s1: 0xebf0ecu32, s2: 0xe1e8e2u32, s3: 0xd8e1d9u32 },
+    Palette { dark: false, twin: 14u64, bg: 0xffffffu32, surface: 0xffffffu32, fg: 0x0f0f0fu32, muted: 0x6e5353u32, accent: 0xe6002eu32, accent_fg: 0xffffffu32, pc: 0xffcfcbu32, on_pc: 0x49030au32, sc: 0xf0dbe1u32, on_sc: 0x461428u32, s1: 0xf3edecu32, s2: 0xeee3e3u32, s3: 0xe8dad9u32 },
 ]
 
 pub const TITLE: str = "Turbo native test"
-pub const FILL_DARK: f32 = 0.34
-pub const FILL_LIGHT: f32 = 0.46
 pub const ROWS: u64 = 4u64
-pub const MENU: u64 = 5u64
+pub const MENU: u64 = 4u64
 
 pub fn row_name(i: u64) -> str {
     if i == 0u64 { return "Servers" }
@@ -46,8 +44,7 @@ pub fn row_name(i: u64) -> str {
 pub fn menu_name(i: u64) -> str {
     if i == 0u64 { return "Next colour" }
     if i == 1u64 { return "Light / dark" }
-    if i == 2u64 { return "Clear / real glass" }
-    if i == 3u64 { return "Reset" }
-    if i == 4u64 { return "Quit" }
+    if i == 2u64 { return "Reset" }
+    if i == 3u64 { return "Quit" }
     ""
 }

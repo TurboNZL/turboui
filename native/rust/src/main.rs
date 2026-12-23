@@ -1,7 +1,9 @@
 //! The shared Liquid Glass shader and theme tokens in a native window: winit + wgpu, with egui for the controls.
-//! `turbo-glass` opens the window. `turbo-glass --png out.png [--theme ID] [--menu X,Y]` renders one frame offscreen.
+//! `turbo-glass` opens the window (keys 1, 2, 3: our glass, the kit's glass, M3 Expressive).
+//! `turbo-glass --png out.png [--look 1|2|3] [--theme PALETTE] [--menu X,Y]` renders one frame offscreen.
 
 mod gfx;
+mod kit;
 mod ui;
 
 use std::sync::Arc;
@@ -46,6 +48,7 @@ impl ApplicationHandler for App {
         let gfx = gfx::Gfx::new(device, queue, config.format, config.width, config.height);
         let make = |id: &str| {
             let ctx = egui::Context::default();
+            ui::fonts(&ctx);
             egui_winit::State::new(ctx, egui::ViewportId::from_hash_of(id), &window, Some(window.scale_factor() as f32), None, None)
         };
         self.live = Some(Live { base: make("base"), menu: make("menu"), window: window.clone(), surface, config, gfx });
@@ -65,15 +68,18 @@ impl ApplicationHandler for App {
             WindowEvent::CursorMoved { position, .. } => self.pointer = egui::pos2(position.x as f32 / scale, position.y as f32 / scale),
             WindowEvent::MouseInput { state: ElementState::Pressed, button, .. } => {
                 if *button == MouseButton::Right {
-                    self.state.menu = Some(self.pointer);
+                    self.state.open_menu(self.pointer);
                     return;
                 }
                 if self.state.menu.is_some() && !self.state.menu_rect.contains(self.pointer) {
-                    self.state.menu = None; // a click outside only closes the menu
+                    self.state.close_menu(); // a click outside only closes the menu
                     return;
                 }
             }
-            WindowEvent::KeyboardInput { event, .. } if event.logical_key == winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape) => self.state.menu = None,
+            WindowEvent::KeyboardInput { event, .. } if event.logical_key == winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape) => self.state.close_menu(),
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed && matches!(event.logical_key.to_text(), Some("1" | "2" | "3")) => {
+                self.state.theme = ui::Theme::ALL[event.logical_key.to_text().and_then(|t| t.parse::<usize>().ok()).unwrap_or(1) - 1];
+            }
             WindowEvent::RedrawRequested => return self.draw(el),
             _ => {}
         }
@@ -120,8 +126,13 @@ fn main() {
     if let Some(id) = arg("--theme") {
         state.palette = ui::palettes().iter().position(|p| p.id == id).unwrap_or(0);
     }
+    if let Some(n) = arg("--look").and_then(|n| n.parse::<usize>().ok()) {
+        state.theme = ui::Theme::ALL[n.clamp(1, 3) - 1];
+    }
     if let Some(path) = arg("--png") {
-        state.menu = arg("--menu").and_then(|s| s.split_once(',').map(|(x, y)| egui::pos2(x.parse().unwrap_or(0.0), y.parse().unwrap_or(0.0))));
+        if let Some((x, y)) = arg("--menu").as_deref().and_then(|s| s.split_once(',')) {
+            state.open_menu(egui::pos2(x.parse().unwrap_or(0.0), y.parse().unwrap_or(0.0)));
+        }
         return gfx::render_png(&path, &mut state);
     }
     let el = EventLoop::new().expect("event loop");

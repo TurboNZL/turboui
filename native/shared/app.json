@@ -1,5 +1,27 @@
 {
-  "title": "Turbo native test",
-  "menu": ["Next colour", "Light / dark", "Clear / real glass", "Reset", "Quit"],
-  "rows": ["Servers", "Backups", "Mods and plugins", "Network"]
+ "title": "Turbo native test",
+ "menu": [
+  "Next colour",
+  "Light / dark",
+  "Clear / real glass",
+  "Reset",
+  "Quit"
+ ],
+ "rows": [
+  "Servers",
+  "Backups",
+  "Mods and plugins",
+  "Network"
+ ],
+ "themes": [
+  "Our glass",
+  "Kit glass",
+  "M3 Expressive"
+ ],
+ "menu_solid": [
+  "Next colour",
+  "Light / dark",
+  "Reset",
+  "Quit"
+ ]
 }

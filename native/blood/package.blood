@@ -1,9 +1,11 @@
+/// Built inside a clone of anomalyco/blood (copy this folder to apps/turbo): pkg/ui refuses to compile its native code when it is
+/// fetched as a dependency, and building in the repository, as Blood's own README does, avoids switching a safety check off.
 Package {
     name: "turbo"
     version: "0.1.0"
     entry: "turbo.main"
     deps: [
-        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
-        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "ui", allow_ffi: true },
+        Dep { name: "ui.app", allow_ffi: true },
     ]
 }

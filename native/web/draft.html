@@ -3,11 +3,13 @@
 <title>Turbo glass web draft</title>
 <meta name="claude:search" content="A web draft of a small Liquid Glass test app: a glass card with clickable controls and a right-click menu, drawn with a WebGPU shader that is also used by the native version.">
 <style>
+  @font-face { font-family: Inter; font-weight: 400; src: url(data:font/ttf;base64,/*INTER*/) format('truetype'); }
+  @font-face { font-family: Inter; font-weight: 600; src: url(data:font/ttf;base64,/*INTERBOLD*/) format('truetype'); }
   :root { --fg: #fff; --muted: #aaa; --accent: #a855f7; --accent-fg: #111; --soft: rgb(255 255 255 / .11); }
-  html, body { margin: 0; height: 100%; overflow: hidden; font: 15px/1.4 Ubuntu, system-ui, sans-serif; color: var(--fg); background: #111; }
+  html, body { margin: 0; height: 100%; overflow: hidden; font: 15px/1.4 Inter, system-ui, sans-serif; color: var(--fg); background: #111; }
   canvas { position: fixed; inset: 0; width: 100%; height: 100%; }
   #card { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); box-sizing: border-box; width: min(440px, 100% - 32px); height: min(480px, 100% - 32px); overflow: auto; padding: 28px; border-radius: 24px; }
-  h1 { font-size: 24px; font-weight: 400; margin: 0 0 4px; } p { color: var(--muted); margin: 0 0 10px; }
+  h1 { font-size: 24px; font-weight: 600; margin: 0 0 4px; } p { color: var(--muted); margin: 0 0 10px; }
   .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 10px 0; }
   button { font: inherit; color: inherit; border: 0; border-radius: 999px; padding: 6px 16px; background: transparent; cursor: pointer; }
   button:hover { background: var(--soft); } button[aria-pressed=true], #go { background: var(--accent); color: var(--accent-fg); }
@@ -16,6 +18,16 @@
   #rows button { display: block; width: 100%; margin: 6px 0; }
   #menu { position: fixed; width: 220px; padding: 10px; border-radius: 24px; -webkit-backdrop-filter: blur(14px) saturate(1.7); backdrop-filter: blur(14px) saturate(1.7); }
   #menu button { display: block; width: 100%; }
+  /* motion, as in themes/liquid: springy release, quick squeeze, things rise or pop into place */
+  button { transition: transform 360ms cubic-bezier(.34, 1.56, .64, 1), background-color 180ms cubic-bezier(.32, .72, 0, 1); }
+  button:active { transform: scale(.93); transition: transform 100ms ease-out; }
+  @keyframes card-in { from { opacity: 0; transform: translate(-50%, calc(-50% + 18px)) scale(.97); } to { opacity: 1; transform: translate(-50%, -50%); } }
+  @keyframes menu-in { 0% { opacity: 0; transform: scale(.6); } 30% { opacity: 1; } 70% { transform: scale(1.012); } 100% { opacity: 1; transform: none; } }
+  @keyframes menu-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: scale(.7); } }
+  #card { animation: card-in 420ms cubic-bezier(.32, .72, 0, 1) backwards; }
+  #menu { transform-origin: top left; animation: menu-in 300ms cubic-bezier(.22, 1, .36, 1) both; }
+  #menu.leaving { animation: menu-out 200ms cubic-bezier(.5, 0, .75, 0) both; }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
   [hidden] { display: none !important; }
 </style></head><body>
 <canvas></canvas>
@@ -40,19 +52,19 @@ const fill = () => state.clear ? glass.clear_fill : state.tint ?? (colours().mod
 const toggleMode = () => { const id = colours().id, twin = id.endsWith('-light') ? id.slice(0, -6) : id + '-light'; const i = palettes.findIndex((p) => p.id === twin); if (i >= 0) Object.assign(state, { palette: i, tint: null }) }
 const nextColour = () => { const same = palettes.map((p, i) => [p, i]).filter(([p]) => p.mode === colours().mode).map(([, i]) => i); state.palette = same[(same.indexOf(state.palette) + 1) % same.length] }
 const actions = [nextColour, toggleMode, () => { state.clear = !state.clear }, () => Object.assign(state, { palette: 0, clear: false, clicks: 0, tint: null, row: 0 }), () => window.close()]
-const card = read('card'), menu = read('menu'), el = (text, click) => { const b = document.createElement('button'); b.textContent = text; b.onclick = click; return b }
+const card = read('card'), menu = read('menu'), close = () => { if (menu.hidden || menu.classList.contains('leaving')) return; menu.classList.add('leaving'); setTimeout(() => { if (menu.classList.contains('leaving')) { menu.hidden = true; menu.classList.remove('leaving') } }, 200) }, el = (text, click) => { const b = document.createElement('button'); b.textContent = text; b.onclick = click; return b }
 
 document.querySelector('h1').textContent = app.title
 app.rows.forEach((r, i) => read('rows').append(el(r, () => { state.row = i; render() })))
-app.menu.slice(0, 4).forEach((m, i) => menu.append(el(m, () => { actions[i](); menu.hidden = true; render() }))) // a page cannot close its own tab, so no Quit
+app.menu.slice(0, 4).forEach((m, i) => menu.append(el(m, () => { actions[i](); close(); render() }))) // a page cannot close its own tab, so no Quit
 read('go').onclick = () => { state.clicks++; render() }
 read('real').onclick = () => { state.clear = false; render() }
 read('clear').onclick = () => { state.clear = true; render() }
 read('mode').onclick = () => { toggleMode(); render() }
 read('tint').oninput = (e) => { state.tint = +e.target.value; render() }
-addEventListener('contextmenu', (e) => { e.preventDefault(); menu.hidden = false; menu.style.left = Math.min(e.clientX, innerWidth - 228) + 'px'; menu.style.top = Math.min(e.clientY, innerHeight - menu.offsetHeight - 8) + 'px' })
-addEventListener('pointerdown', (e) => { if (e.button === 0 && !menu.contains(e.target)) menu.hidden = true })
-addEventListener('keydown', (e) => { if (e.key === 'Escape') menu.hidden = true })
+addEventListener('contextmenu', (e) => { e.preventDefault(); menu.classList.remove('leaving'); menu.hidden = true; void menu.offsetWidth; menu.hidden = false; menu.style.left = Math.min(e.clientX, innerWidth - 228) + 'px'; menu.style.top = Math.min(e.clientY, innerHeight - menu.offsetHeight - 8) + 'px' })
+addEventListener('pointerdown', (e) => { if (e.button === 0 && !menu.contains(e.target)) close() })
+addEventListener('keydown', (e) => { if (e.key === 'Escape') close() })
 
 function render() {
   const p = colours(), css = document.documentElement.style
@@ -97,10 +109,11 @@ async function start() {
       const r = enc.beginRenderPass({ colorAttachments: [{ view: target.createView(), loadOp: 'clear', storeOp: 'store' }] })
       r.setPipeline(pipeline); r.setBindGroup(0, bind); r.draw(3); r.end()
     }
-    const panel = (node, radius, amount) => { const b = node.getBoundingClientRect(); return [b.x * scale, b.y * scale, b.width * scale, b.height * scale, radius * scale, amount, 0, 0] }
+    // (the glass follows the element through its animations)
+    const panel = (node, radius, amount, belt) => { const b = node.getBoundingClientRect(); return [b.x * scale, b.y * scale, b.width * scale, b.height * scale, radius * scale, amount, belt, +getComputedStyle(node).opacity] }
     const step = (state.clear ? glass.clear_blur : glass.blur) * scale / 6
-    const panels = [panel(card, glass.card_radius, fill())]
-    if (!menu.hidden) panels.push(panel(menu, glass.menu_radius, Math.min(fill() + 0.2, 0.9)))
+    const panels = [panel(card, glass.card_radius, fill(), 1)]
+    if (!menu.hidden) panels.push(panel(menu, glass.menu_radius, Math.min(fill() + 0.2, 0.9), 0))
     pass(scene, sc, none, none)
     pass(blur, a, sc, none, [], [step, 0])
     pass(blur, soft, a, none, [], [0, step])
