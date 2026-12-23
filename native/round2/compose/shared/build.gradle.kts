@@ -12,7 +12,7 @@ kotlin {
     if (android) {
         extensions.configure<com.android.build.api.dsl.KotlinMultiplatformAndroidLibraryTarget> {
             namespace = "nz.turbo.compose.shared"
-            compileSdk = 37
+            compileSdk { version = release(37) { minorApiLevel = 2 } }
             minSdk = 26
             androidResources { enable = true }
         }
