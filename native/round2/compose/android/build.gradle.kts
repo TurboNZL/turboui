@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "nz.turbo.compose"
-    compileSdk = 36
+    compileSdk = 37
     defaultConfig {
         applicationId = "nz.turbo.compose"
         minSdk = 26

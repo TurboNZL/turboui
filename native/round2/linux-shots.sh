@@ -7,6 +7,8 @@ Xvfb :93 -screen 0 900x700x24 >/dev/null 2>&1 & server=$!
 sleep 1
 "$bin" >"$out.log" 2>&1 & app=$!
 sleep 8
+# no window manager here, so the keyboard has to be given to the window by hand
+xdotool search --name turbo- windowfocus 2>/dev/null
 at() { xdotool mousemove "${1%,*}" "${1#*,}"; sleep 0.3; }
 import -window root "$out-1.png"
 at "$3"; xdotool click 1; sleep 0.5
