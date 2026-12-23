@@ -11,6 +11,15 @@ pub struct State { palette: u64 = 0u64, clicks: u64 = 0u64, row: u64 = 0u64, men
 fn ink(rgb: u32, a: f32) -> ui.Color { ui.Color.from_rgb(rgb, a) }
 
 fn pill(mut v: ui.View<Msg>, key: str, label: str, fill: ui.Color, text: ui.Color, radius: f32, msg: Msg) {
+    button(mut v, key, label, .Hug, fill, text, radius, msg)
+}
+
+/// The same button stretched to its container, for menu tiles and list rows.
+fn wide(mut v: ui.View<Msg>, key: str, label: str, fill: ui.Color, text: ui.Color, radius: f32, msg: Msg) {
+    button(mut v, key, label, .Fill, fill, text, radius, msg)
+}
+
+fn button(mut v: ui.View<Msg>, key: str, label: str, width: ui.Sizing, fill: ui.Color, text: ui.Color, radius: f32, msg: Msg) {
     let style = v.style(ui.Style {
         pad: ui.Insets.xy(20.0, 10.0)
         radius: radius
@@ -22,7 +31,7 @@ fn pill(mut v: ui.View<Msg>, key: str, label: str, fill: ui.Color, text: ui.Colo
         text_align: .Some(ui.TextAlign.Center)
         animate: true
     })
-    v.button_styled(key, label, style, move msg)
+    v.button_box(key, label, width, .Hug, style, move msg)
 }
 
 fn page(s: State, mut v: ui.View<Msg>) {
@@ -59,7 +68,7 @@ fn page(s: State, mut v: ui.View<Msg>) {
                     for i in 0..MENU {
                         let msg: Msg = if i == 0u64 { .Next } else if i == 1u64 { .Mode } else if i == 2u64 { .Reset } else { .Quit }
                         let round: f32 = if i == 0u64 || i + 1u64 == MENU { 14.0 } else { 4.0 }
-                        pill(mut v, "item${i}", menu_name(i), ink(p.s2, 1.0), ink(p.fg, 1.0), round, msg)
+                        wide(mut v, "item${i}", menu_name(i), ink(p.s2, 1.0), ink(p.fg, 1.0), round, msg)
                     }
                 }
             } else {
@@ -82,7 +91,7 @@ fn page(s: State, mut v: ui.View<Msg>) {
                 }
                 for i in 0..ROWS {
                     let on = i == s.row
-                    pill(mut v, "row${i}", row_name(i), if on { ink(p.pc, 1.0) } else { clear }, if on { ink(p.on_pc, 1.0) } else { ink(p.fg, 1.0) }, 20.0, .Row { i })
+                    wide(mut v, "row${i}", row_name(i), if on { ink(p.pc, 1.0) } else { clear }, if on { ink(p.on_pc, 1.0) } else { ink(p.fg, 1.0) }, 20.0, .Row { i })
                 }
             }
         }
