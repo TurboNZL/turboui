@@ -39,7 +39,8 @@ jobs:
           git -C /tmp/blood checkout -q FETCH_HEAD
           mkdir -p /tmp/blood/apps/turbo
           cp native/blood/package.blood native/blood/main.blood /tmp/blood/apps/turbo/
-          mkdir -p /tmp/blood/apps/turbo/lib && cp native/target/release/libturbo_ffi.so /tmp/blood/apps/turbo/lib/
+          # where pkg/ui already tells the linker to look
+          sudo cp native/target/release/libturbo_ffi.so /usr/local/lib/ && sudo ldconfig
           cd /tmp/blood
           git apply "$GITHUB_WORKSPACE/native/blood/pkg-ui-linux.patch"
           BLOOD_CC=clang-19 BLOOD_CPU=x86-64-v2 blood build turbo.main -o "$GITHUB_WORKSPACE/native/blood/turbo-blood"

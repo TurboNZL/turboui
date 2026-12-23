@@ -9,9 +9,9 @@ Package {
         Dep { name: "ui", allow_ffi: true },
         Dep { name: "ui.app", allow_ffi: true },
     ]
-    // the shared page (native/core) through its C interface; build.sh puts the library in lib/ next to this file
+    // the shared page (native/core) through its C interface; CI puts the library in /usr/local/lib
     ffi: .Some { value: Ffi {
         symbols: ["turbo_*"]
-        linux: Link { libs: ["turbo_ffi"], ld_flags: ["-Lapps/turbo/lib", "-Wl,-rpath,$$ORIGIN"] }
+        linux: Link { libs: ["turbo_ffi"], ld_flags: ["-Wl,-rpath,$$ORIGIN"] }
     } }
 }
