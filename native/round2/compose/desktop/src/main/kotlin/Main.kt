@@ -1,5 +1,6 @@
 @file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerButton
@@ -43,7 +44,9 @@ fun main(args: Array<String>) {
         return
     }
     application {
-        Window(onCloseRequest = ::exitApplication, title = "turbo-compose", state = rememberWindowState(position = WindowPosition(0.dp, 0.dp), size = DpSize(900.dp, 700.dp))) {
+        // centred, except for the CI script, which clicks at fixed places on a screen the size of the window
+        val place = if (System.getenv("TURBO_SHOTS") != null) WindowPosition(0.dp, 0.dp) else WindowPosition(Alignment.Center)
+        Window(onCloseRequest = ::exitApplication, title = "turbo-compose", state = rememberWindowState(position = place, size = DpSize(900.dp, 700.dp))) {
             TurboApp(page, onQuit = ::exitApplication)
         }
     }

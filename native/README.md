@@ -18,7 +18,7 @@ Known differences: egui's menu glass blurs the controls under it, the other thre
 readouts are not comparable (each app paces itself differently, and the read-back costs time). Blood needs
 `blood/pkg-ui-linux.patch` (right-click, and a pointer on X11); on Wayland without the cursor-shape protocol use `TURBO_X11=1`.
 
-`NOTES.md` records what each was like to build. `web/` is the earlier web draft (our glass only, not at parity).
+`RESULTS.md` records everything tested so far, both rounds, and what each was like. `web/` is the earlier web draft (our glass only, not at parity).
 
 Keys: 1, 2, 3 switch looks, Esc closes the menu. CI builds x86-64 Linux and uploads the programs and screenshots.
 Regenerate: `node shared/gen-tokens.mjs <turboengine>`, `python3 shared/kit/gen.py <turboengine>`, `node web/build.mjs`.

@@ -2,7 +2,7 @@
 # linux-shots.sh <out-prefix> <program> <click-me x,y> <field x,y> <add x,y> <quit x,y>: real mouse and keys under Xvfb.
 set -u
 out=$1; bin=$2
-export DISPLAY=:93; unset WAYLAND_DISPLAY
+export TURBO_SHOTS=1 DISPLAY=:93; unset WAYLAND_DISPLAY
 Xvfb :93 -screen 0 900x700x24 >/dev/null 2>&1 & server=$!
 sleep 1
 "$bin" >"$out.log" 2>&1 & app=$!
