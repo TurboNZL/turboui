@@ -1,7 +1,7 @@
 name: Native tryouts
 on:
   push:
-    paths: ['native/**', '!native/round2/**', '.github/workflows/native.yml']
+    paths: ['native/**', '!native/round2/**', '!native/round3/**', '.github/workflows/native.yml']
   workflow_dispatch:
 permissions:
   contents: read

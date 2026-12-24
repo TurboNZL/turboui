@@ -1,0 +1,6 @@
+[workspace]
+resolver = "2"
+members = ["core", "jni", "egui"]
+
+[profile.release]
+strip = true
