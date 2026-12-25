@@ -22,7 +22,9 @@ jobs:
           restore-keys: tm-trial-${{ hashFiles('native/turbomusic-trial/Cargo.lock') }}-
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq libasound2-dev pkg-config cmake mesa-vulkan-drivers xvfb dbus-x11
       - run: cargo test --release --locked
+        env: { TRIAL_BUILD: "${{ github.run_number }}" }
       - run: cargo build --release --locked
+        env: { TRIAL_BUILD: "${{ github.run_number }}" }
       - run: scripts/deb.sh 0.1.${{ github.run_number }}
       - name: Install the package and open it
         run: |

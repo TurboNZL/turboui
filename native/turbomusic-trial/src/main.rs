@@ -15,6 +15,9 @@ mod net;
 mod player;
 mod resample;
 mod shot;
+mod wheel;
+mod times;
+mod store;
 mod ui;
 
 use std::sync::Arc;
@@ -41,8 +44,9 @@ impl Live {
             Next::Occluded => return false,
             _ => { self.surface.configure(&self.paint.device, &self.config); self.window.request_redraw(); return false; }
         };
-        let input = self.input.take_egui_input(&self.window);
+        let mut input = self.input.take_egui_input(&self.window);
         let ctx = self.input.egui_ctx().clone();
+        self.view.wheel.take(&mut input.events, ctx.zoom_factor());
         let mut glass = Default::default();
         let (view, app) = (&mut self.view, &mut self.app);
         let out = ctx.run_ui(input, |ui| glass = view.draw(ui, app));
@@ -143,9 +147,10 @@ impl ApplicationHandler<Said> for Shell {
 
 fn main() {
     let start = Instant::now();
+    times::start();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let word = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).cloned();
-    if args.iter().any(|a| a == "--help" || a == "-h") { return println!("TurboMusic, egui trial. Start it without anything. --times prints how long the first picture took. --shot: see src/shot.rs."); }
+    if args.iter().any(|a| a == "--help" || a == "-h") { return println!("TurboMusic, egui trial. Start it without anything. --times prints how long loading takes. --shot: see src/shot.rs."); }
     if let Some(steps) = word("--steps").or_else(|| word("--shot").map(|_| "wait 2".into())) {
         let size = word("--size").and_then(|s| s.split_once('x').and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?]))).unwrap_or([1180.0, 760.0]);
         let mut s = shot::Shot::new(size, word("--scale").and_then(|s| s.parse().ok()).unwrap_or(1.0), word("--palette"), args.iter().any(|a| a == "--keep"));
@@ -154,6 +159,7 @@ fn main() {
         return;
     }
     let el = EventLoop::<Said>::with_user_event().build().unwrap_or_else(|e| { eprintln!("There is no desktop to open a window on: {e}"); std::process::exit(1) });
+    if args.iter().any(|a| a == "--times") { times::ALOUD.store(true, std::sync::atomic::Ordering::Relaxed); }
     let mut shell = Shell { live: None, proxy: el.create_proxy(), start, times: args.iter().any(|a| a == "--times"), next: None, drawn: 0 };
     el.run_app(&mut shell).expect("event loop");
 }

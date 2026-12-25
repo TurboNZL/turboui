@@ -4,16 +4,17 @@ use crate::covers::Covers;
 use crate::eq::Bands;
 use crate::net::{Client, Server};
 use crate::player::{Fade, Heard, Player, Song};
-use crate::demo;
+use crate::store::Store;
+use crate::{demo, times};
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use turbomusic_core::library::{Library, Tables, filters, sort};
 use turbomusic_core::queue::{self, Rule, Source, State};
-use turbomusic_core::sync::{self, Record, Replica};
+use turbomusic_core::sync::{self, Record};
 
 type Wake = Arc<dyn Fn() + Send + Sync>;
 
@@ -51,60 +52,102 @@ impl Settings {
     }
 }
 
-enum News { Library(u64, Box<Library>, Vec<Rule>), Status(u64, String) }
+/// `Status`: what to say, and whether the library is still being read for the first time.
+enum News { Library(u64, Box<Library>, Vec<Rule>), Status(u64, String, bool) }
 
-fn build(records: impl Iterator<Item = Record>) -> (Library, Vec<Rule>) {
-    let mut t = Tables::default();
-    for r in records.filter(|r| !r.deleted) { t.add(&r.table, &r.id, &r.data); }
+/// Kept, but not taken into the library: nothing here shows them, and there are more of these than of everything else.
+const LEFT_OUT: [&str; 2] = ["playbackLogs", "memoryLogs"];
+
+fn build(t: Tables) -> (Library, Vec<Rule>) {
     let lib = Library::build(t);
     let rules = lib.profile.as_ref().and_then(|p| p.data.get("playbackRules")).and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|r| serde_json::from_value(r.clone()).ok()).collect()).unwrap_or_default();
     (lib, rules)
 }
+fn build_from(v: Value) -> (Library, Vec<Rule>) {
+    let mut t = Tables::default();
+    for r in v.as_array().into_iter().flatten().filter_map(sync::read).filter(|r| !r.deleted) { t.add(&r.table, &r.id, &r.data); }
+    build(t)
+}
+/// The library out of what is saved. None: there is no album in it yet. Also how long reading and building took.
+fn from(store: &Store, without: &[&str]) -> Option<((Library, Vec<Rule>), f64, f64)> {
+    let t0 = Instant::now();
+    let names = store.tables();
+    if !names.iter().any(|n| n == "albums") { return None; }
+    let t = Tables(names.into_iter().filter(|n| !without.contains(&n.as_str())).map(|n| { let rows = store.rows(&n); (n, rows) }).collect());
+    let read = t0.elapsed().as_secs_f64();
+    let made = build(t);
+    Some((made, read, t0.elapsed().as_secs_f64() - read))
+}
+/// The copy an earlier build kept as one large file is taken over once, and goes when that is done.
+fn adopt(store: &mut Store, old: &Path) -> Result<(), String> {
+    let mut v: Value = serde_json::from_slice(&std::fs::read(old).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    let records: Vec<Record> = match v["records"].take() { Value::Array(a) => a.iter().filter_map(sync::read).collect(), _ => Vec::new() };
+    // it was only ever written once everything had arrived
+    store.save(&records, v["cursor"].as_u64().unwrap_or(0)).and_then(|_| store.done()).map_err(|e| e.to_string())
+}
 
 /// Keeps a copy of the server's library on this computer and follows it. Runs until another server is chosen.
+/// Every page is saved as it comes, with the place it reaches to, so that closing half way loses nothing.
 fn follow(server: Server, me: u64, live: Arc<AtomicU64>, tx: Sender<News>, wake: Wake) {
     let on = || live.load(Relaxed) == me;
-    let say = |s: &str| { let _ = tx.send(News::Status(me, s.into())); wake(); };
+    let rest = |s: u32| { for _ in 0..s { if !on() { return; } std::thread::sleep(Duration::from_secs(1)); } };
+    let tell = |s: String, reading: bool| { let _ = tx.send(News::Status(me, s, reading)); wake(); };
     let name: String = server.url.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3)).to_string();
-    let file = folder("XDG_DATA_HOME", ".local/share").join(format!("library-{name}.json"));
-    // the records are only in memory while there is something new
-    let load = || -> (Replica, Vec<String>) {
-        let mut v: Value = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        let cursor = v["cursor"].as_u64().unwrap_or(0);
-        let records = match v["records"].take() { Value::Array(a) => a.iter().filter_map(sync::read).collect(), _ => Vec::new() };
-        let tables = v["tables"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
-        (Replica::load("", "egui-trial", records, Vec::new(), cursor), tables)
-    };
+    let file = folder("XDG_DATA_HOME", ".local/share").join(format!("library-{name}.db"));
     let client = Client::new(server);
-    let show = |r: &Replica, tables: &[String]| { let (lib, rules) = build(tables.iter().flat_map(|t| r.table(t).iter().cloned())); let _ = tx.send(News::Library(me, Box::new(lib), rules)); wake(); };
-    say("Opening your library…");
-    let (first, mut tables) = load();
-    let mut cursor = first.cursor;
-    if cursor > 0 { show(&first, &tables); }
-    let mut held = (cursor == 0).then_some(first);
+    let (mut store, kept) = match Store::open(&file) { Ok(s) => (s, true), Err(e) => { eprintln!("library: {e}"); times::note("No copy can be kept on this computer"); (Store::memory(), false) } };
+    let old = file.with_extension("json");
+    if old.exists() {
+        let t = Instant::now();
+        if store.cursor() == 0 { match adopt(&mut store, &old) { Ok(()) => times::note(format!("The copy of the earlier build was taken over in {:.2} s", t.elapsed().as_secs_f64())), Err(e) => eprintln!("library: {e}") } }
+        if kept { let _ = std::fs::remove_file(&old); }
+    }
+    let mut cursor = store.cursor();
+    let mut records = store.count();
+    times::note(if records == 0 { "No saved copy yet".into() } else { format!("Found a saved copy with {} records", times::thousands(records)) });
+    let show = |store: &Store, without: &[&str], what: Option<&str>| -> f64 {
+        let Some((made, read, built)) = from(store, without) else { return 0.0 };
+        if let Some(w) = what { times::note(format!("{w}: read in {read:.2} s, put together in {built:.2} s")); }
+        if on() { let _ = tx.send(News::Library(me, Box::new(made.0), made.1)); wake(); }
+        read + built
+    };
+    let mut cost = if records > 0 { show(&store, &LEFT_OUT, Some("Library from the saved copy")) } else { 0.0 };
+    // the first time everything is on its way, the albums that are here already are shown now and then
+    let (mut whole, mut stale, mut shown, mut any) = (store.whole(), false, Instant::now(), records > 0);
+    if !whole { tell("Reading your library…".into(), true); }
     while on() {
-        match client.pull(cursor) {
-            Err(e) => { held = None; say(&e); for _ in 0..30 { if !on() { return; } std::thread::sleep(Duration::from_secs(1)); } }
-            Ok(mut page) => {
-                let got = match page["records"].take() { Value::Array(a) => a, _ => Vec::new() };
-                let next = page["cursor"].as_u64().unwrap_or(cursor);
-                if got.is_empty() || next <= cursor {
-                    if let Some(r) = held.take() {
-                        show(&r, &tables);
-                        let all: Vec<&Record> = tables.iter().flat_map(|t| r.table(t)).collect();
-                        match serde_json::to_vec(&json!({ "cursor": r.cursor, "tables": tables, "records": all })) { Ok(b) => if let Err(e) = save(&file, &b) { eprintln!("library: {e}"); }, Err(e) => eprintln!("library: {e}") }
-                    }
-                    say("");
-                    for _ in 0..60 { if !on() { return; } std::thread::sleep(Duration::from_secs(1)); }
-                    continue;
-                }
-                let r = held.get_or_insert_with(|| load().0);
-                for t in got.iter().filter_map(|r| r["table"].as_str()) { if !tables.iter().any(|x| x == t) { tables.push(t.into()); } }
-                r.pulled(got.iter().filter_map(sync::read).collect(), next);
-                cursor = next;
-                say(&format!("Reading your library… {} records", tables.iter().map(|t| r.table(t).len()).sum::<usize>()));
+        let t = Instant::now();
+        let mut page = match client.pull(cursor) { Ok(p) => p, Err(e) => { times::failed(); tell(e, false); rest(30); continue; } };
+        let got: Vec<Record> = match page["records"].take() { Value::Array(a) => a.iter().filter_map(sync::read).collect(), _ => Vec::new() };
+        times::pulled(got.len(), t.elapsed().as_secs_f64());
+        let next = page["cursor"].as_u64().unwrap_or(cursor);
+        let end = got.is_empty() || next <= cursor;
+        if !end {
+            let t = Instant::now();
+            match store.save(&got, next) {
+                Ok(changed) => { cursor = next; stale |= changed.iter().any(|c| !LEFT_OUT.contains(&c.as_str())); }
+                Err(e) => { eprintln!("library: {e}"); tell("The library cannot be saved: is the disk full?".into(), false); rest(30); continue; }
             }
+            times::saved(t.elapsed().as_secs_f64());
+            records += got.len();
         }
+        let due = if whole { true } else { !any || shown.elapsed().as_secs_f64() > (cost * 5.0).max(1.5) };
+        if stale && (end || (!whole && due)) {
+            let c = show(&store, &LEFT_OUT, if end && !whole { Some("The whole library") } else if !any { Some("First albums") } else { None });
+            if c > 0.0 { (cost, any) = (c, true); }
+            (stale, shown) = (false, Instant::now());
+        }
+        if end {
+            if !whole {
+                times::note(format!("Everything has arrived: {} records", times::thousands(store.count())));
+                if let Err(e) = store.done() { eprintln!("library: {e}"); }
+                // a library without a single album is one all the same
+                if !any { let _ = tx.send(News::Library(me, Box::new(Library::build(Tables::default())), Vec::new())); }
+                whole = true;
+            }
+            tell(String::new(), false);
+            rest(60);
+        } else if !whole { tell(format!("Reading your library… {} records", times::thousands(records)), true); }
     }
 }
 
@@ -114,7 +157,7 @@ struct Next { key: u64, state: State, source: Option<Source> }
 pub enum Part { User, List }
 
 pub struct App {
-    pub lib: Arc<Library>, rules: Vec<Rule>, pub ready: bool, pub status: String, pub notice: Option<(String, f64)>,
+    pub lib: Arc<Library>, rules: Vec<Rule>, pub ready: bool, pub status: String, /** the library is on its way for the first time */ pub reading: bool, pub notice: Option<(String, f64)>,
     pub set: Settings, saved: Settings, dirty_since: Option<f64>, keep: bool,
     pub state: State, pub source: Source, history: Vec<String>,
     pub player: Player, playing: u64, next: Option<Next>, keys: u64, began: bool, pub over: bool,
@@ -137,7 +180,7 @@ impl App {
         player.bands(set.bands);
         let covers = Covers::new(ctx, folder("XDG_CACHE_HOME", ".cache").join("covers"));
         let dice = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64) | 1;
-        let mut me = App { lib: Arc::new(Library::build(Tables::default())), rules: Vec::new(), ready: false, status: String::new(), notice: None, saved: set.clone(), set, dirty_since: None, keep, state: State::default(), source: Source { kind: "album".into(), id: None }, history: Vec::new(), player, playing: 0, next: None, keys: 0, began: false, over: true, covers, client: None, live: Arc::new(AtomicU64::new(0)), tx, rx, wake, dice, version: 0 };
+        let mut me = App { lib: Arc::new(Library::build(Tables::default())), rules: Vec::new(), ready: false, status: String::new(), reading: false, notice: None, saved: set.clone(), set, dirty_since: None, keep, state: State::default(), source: Source { kind: "album".into(), id: None }, history: Vec::new(), player, playing: 0, next: None, keys: 0, began: false, over: true, covers, client: None, live: Arc::new(AtomicU64::new(0)), tx, rx, wake, dice, version: 0 };
         me.connect(me.set.server.clone());
         me
     }
@@ -149,16 +192,23 @@ impl App {
         (self.state, self.history, self.next, self.playing, self.over) = (State::default(), Vec::new(), None, 0, true);
         self.client = server.clone().map(Client::new);
         self.covers.client(self.client.clone());
-        self.status = String::new();
+        (self.status, self.reading) = (String::new(), false);
+        if me > 1 { times::again(); }
         self.ready = false;
         self.set.server = server.clone();
         let (live, tx, wake) = (self.live.clone(), self.tx.clone(), self.wake.clone());
         match server {
-            None => { let (lib, rules) = build(demo::records().iter().filter_map(sync::read)); self.take(lib, rules); }
+            None => { let (lib, rules) = build_from(Value::Array(demo::records())); self.take(lib, rules); }
             Some(s) => { self.lib = Arc::new(Library::build(Tables::default())); self.version += 1; let _ = std::thread::Builder::new().name("library".into()).spawn(move || follow(s, me, live, tx, wake)); }
         }
     }
-    fn take(&mut self, lib: Library, rules: Vec<Rule>) { self.lib = Arc::new(lib); self.rules = rules; self.ready = true; self.version += 1; }
+    /// which library this is: another server is another one
+    pub fn which(&self) -> u64 { self.live.load(Relaxed) }
+    fn take(&mut self, lib: Library, rules: Vec<Rule>) {
+        let old = std::mem::replace(&mut self.lib, Arc::new(lib));
+        // letting go of a large one takes a while
+        let _ = std::thread::Builder::new().name("old library".into()).spawn(move || drop(old));
+        self.rules = rules; self.ready = true; self.version += 1; }
 
     fn key(&mut self) -> u64 { self.keys += 1; self.keys }
     fn chance(&mut self) -> f64 { self.dice ^= self.dice << 13; self.dice ^= self.dice >> 7; self.dice ^= self.dice << 17; (self.dice >> 11) as f64 / (1u64 << 53) as f64 }
@@ -209,7 +259,7 @@ impl App {
     pub fn tick(&mut self, now: f64) -> Heard {
         while let Ok(n) = self.rx.try_recv() {
             let me = self.live.load(Relaxed);
-            match n { News::Library(g, lib, rules) if g == me => { self.take(*lib, rules); self.prepare(); } News::Status(g, s) if g == me => self.status = s, _ => {} }
+            match n { News::Library(g, lib, rules) if g == me => { self.take(*lib, rules); self.prepare(); } News::Status(g, s, reading) if g == me => (self.status, self.reading) = (s, reading), _ => {} }
         }
         for (key, why) in self.player.failures() {
             if self.over { continue; }

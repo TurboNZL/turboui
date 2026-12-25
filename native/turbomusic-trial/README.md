@@ -17,7 +17,10 @@ Step 2 of TurboMusic's `docs/development/NATIVE_PLAN.md`: a throwaway-sized desk
 | `src/kit.rs`, `icons.rs`, `goo.rs` | the kit's parts in egui |
 | `src/glass.rs`, `glass.wgsl` | the glass: egui is drawn in layers, blurred and bent between them |
 | `src/player.rs`, `decode.rs`, `resample.rs`, `eq.rs` | sound: MP3, M4A, Opus, OGG, FLAC, WAV; gapless, crossfade, ten bands |
-| `src/net.rs`, `covers.rs` | pairing code, library, streamed songs, covers |
+| `src/store.rs` | the library's copy on this computer: SQLite, saved page by page with its cursor |
+| `src/net.rs`, `covers.rs` | pairing code, library, streamed songs; covers, small ones kept on disk and asked for ahead |
+| `src/wheel.rs` | how far a wheel step goes and how it eases |
+| `src/times.rs` | how long loading took, for Settings > Loading times and `--times` |
 | `src/media.rs` | media keys (MPRIS) |
 | `src/demo.rs` | the built-in library; `scripts/demo.sh` makes its files |
 | `src/shot.rs` | the app without a window, for pictures and repeatable tries |
@@ -43,11 +46,29 @@ draws without a window. `--times` prints how long the start took. A push to `cla
 The trial does far less than the real app, so part of the gap will close as it grows. Software drawing also adds memory a graphics card would not. Processor use is not compared: software drawing makes that meaningless.
 The trial draws nothing while idle, and 4 pictures a second while a song plays.
 
+### Starting with a large library
+Same machine, a made-up library of 464,297 records (2,000 albums, 20,000 songs, about 40,000 votes, 400,000 plays) behind a link of 60 ms and 2.5 MB/s:
+
+| | Trial 2 | Now |
+|---|---|---|
+| Albums on the screen, first start | 72.6 s | 1.0 s |
+| Everything here, first start | 72.6 s | 71.5 s: the link sets this |
+| Closed after 15 s, started again | all over again | 0.5 s, and it goes on where it was |
+| Albums on the screen, later starts | 5.9 s | 0.6 s |
+| Memory, later starts (PSS) | 2,943 MB | 546 MB |
+
+Why it was slow: the copy was one large JSON file, written only when everything had arrived, and read and rebuilt whole, plays included, at every start. Plays are still saved, but not taken into the library, because nothing in the trial shows them. In the made-up library the albums come first; a server sends records in the order they last changed, so on a real one the first albums can take longer.
+
+Scrolling through 2,000 different covers over the same link with nothing on disk, up to 80 wheel steps at ten a second: no picture had a cover missing.
+
+A wheel step moves 120 points, as in Chromium 161 on the same machine (measured; one step in the trial under Weston: 120, four: 480).
+
 ## Checked, and how
 - **By test:** every format decodes to its exact length, jumps land on the exact sample, no gap between songs of one piece, crossfade, each equaliser band, a stream that is cut off and resumes.
 - **By script, without a window:** search, menus (also right-click and Shift+F10), dragging in the queue and Alt+arrows, a wrong pairing code, small and large windows, the names a screen reader gets.
 - **In a real window here:** X11 (Xvfb) and Wayland (Weston), typing, Space, Ctrl+F, media keys over MPRIS.
-- **Not checked:** a real graphics card, a real sound card (nobody has listened to it), KDE itself, a real screen reader (Orca), Cloudflare Access, a real library.
+- **By the owner, on Kubuntu:** the look, the sound on a real sound card, scrolling (smooth; the step was too short, which is changed since).
+- **Not checked:** numbers on a real graphics card, KDE's scroll speed setting (the app follows the number of steps the desktop sends), a real screen reader (Orca), Cloudflare Access, the start with a real library.
 
 ## Known limits
 - M4A is AAC-LC only; HE-AAC does not play.

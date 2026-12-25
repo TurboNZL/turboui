@@ -87,11 +87,10 @@ pub fn text(p: &Painter, at: Pos2, anchor: Align2, s: &str, size: f32, weight: f
     p.galley(r.min, g, ink);
     r
 }
+pub fn wrapped(s: &str, size: f32, weight: f32, ink: Color32, wide: f32) -> LayoutJob { let mut j = job(s, size, weight, ink, wide); j.wrap = egui::text::TextWrapping::wrap_at_width(wide); j }
 /// Text over several lines.
 pub fn lines(p: &Painter, at: Pos2, s: &str, size: f32, weight: f32, ink: Color32, wide: f32) -> f32 {
-    let mut j = job(s, size, weight, ink, wide);
-    j.wrap = egui::text::TextWrapping::wrap_at_width(wide);
-    let g = p.layout_job(j);
+    let g = p.layout_job(wrapped(s, size, weight, ink, wide));
     let h = g.size().y;
     p.galley(at, g, ink);
     h

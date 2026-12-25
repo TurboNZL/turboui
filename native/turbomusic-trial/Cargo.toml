@@ -22,6 +22,7 @@ symphonia = { version = "0.6.1", features = ["aac", "alac", "isomp4", "mp3"] }
 symphonia-adapter-libopus = "0.3"
 cpal = "0.18"
 ureq = "3"
+rusqlite = { version = "0.32", features = ["bundled"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 base64 = "0.22"
 souvlaki = { version = "0.9", default-features = false, features = ["use_zbus"] }

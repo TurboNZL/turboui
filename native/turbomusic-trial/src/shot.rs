@@ -2,7 +2,7 @@
 //!
 //!     turbomusic-egui-trial --shot out.png --size 907x573 --scale 1.5 --steps "wait 2; right 200,300; wait 1"
 //!
-//! Steps: wait S, sleep S (real time, for sound), move X,Y, click X,Y, right X,Y, down X,Y, up X,Y, wheel DY, type TEXT, key [mod+]NAME, png FILE, tree FILE, say.
+//! Steps: wait S, sleep S (real time, for sound), move X,Y, click X,Y, right X,Y, down X,Y, up X,Y, wheel NOTCHES (down is below 0), roll NOTCHES (one every 0.1 s of real time; says how many covers came late), type TEXT, key [mod+]NAME, png FILE, tree FILE, say.
 
 use crate::{app::App, glass::Painter, gpu, ui::View};
 use egui::{Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, RawInput, pos2, vec2};
@@ -27,6 +27,7 @@ impl Shot {
         self.time += 1.0 / 60.0;
         let mut input = RawInput { time: Some(self.time), predicted_dt: 1.0 / 60.0, screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(self.size[0] as f32, self.size[1] as f32) / self.scale)), events: std::mem::take(&mut self.events), focused: true, max_texture_side: Some(8192), ..Default::default() };
         input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(self.scale);
+        self.view.wheel.take(&mut input.events, self.ctx.zoom_factor());
         let mut glass = Default::default();
         let (view, app) = (&mut self.view, &mut self.app);
         let out = self.ctx.run_ui(input, |ui| glass = view.draw(ui, app));
@@ -68,7 +69,21 @@ impl Shot {
             "click" | "right" => { let to = p(); self.go(to); let b = if word == "click" { PointerButton::Primary } else { PointerButton::Secondary }; self.button(b, true); self.frame(); self.button(b, false); }
             "down" => { let to = p(); self.go(to); self.button(PointerButton::Primary, true); }
             "up" => { let to = p(); self.go(to); self.button(PointerButton::Primary, false); }
-            "wheel" => { self.events.push(Event::MouseWheel { unit: MouseWheelUnit::Point, delta: vec2(0.0, n() as f32), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: self.mods }); self.frame(); }
+            "wheel" => { self.events.push(Event::MouseWheel { unit: MouseWheelUnit::Line, delta: vec2(0.0, n() as f32), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: self.mods }); self.frame(); }
+            "roll" => {
+                let (t0, many) = (std::time::Instant::now(), n());
+                let (mut done, mut late, mut most, mut pictures, mut times) = (0, 0, 0, 0, Vec::new());
+                while t0.elapsed().as_secs_f64() < many.abs() * 0.1 + 0.4 {
+                    let t = std::time::Instant::now();
+                    if done < many.abs() as usize && t0.elapsed().as_secs_f64() > done as f64 * 0.1 { done += 1; self.step(if many < 0.0 { "wheel -1" } else { "wheel 1" }); } else { self.frame(); }
+                    times.push(t.elapsed().as_secs_f64() * 1000.0);
+                    pictures += 1;
+                    if self.app.covers.missing > 0 { late += 1; most = most.max(self.app.covers.missing); }
+                    std::thread::sleep(std::time::Duration::from_secs_f64(1.0 / 60.0).saturating_sub(t.elapsed()));
+                }
+                times.sort_by(f64::total_cmp);
+                println!("{many} notches: {pictures} pictures, {late} with a cover missing, at most {most} at once; a picture took {:.1} ms, the slowest {:.1} ms", times[times.len() / 2], times[times.len() - 1]);
+            }
             "type" => { self.events.push(Event::Text(rest.into())); self.frame(); }
             "key" => {
                 let mut mods = Modifiers::NONE;
@@ -83,7 +98,7 @@ impl Shot {
             }
             "png" => self.png(rest),
             "tree" => self.tree(rest),
-            "say" => { let h = self.app.player.heard(); println!("{:?} at {:.2} of {:.1}, playing {}, queue {:?} + {:?}, status {:?}, notice {:?}", self.app.title(), h.pos, h.length, self.app.playing(), self.app.state.user, self.app.state.active, self.app.status, self.app.notice); }
+            "say" => { let h = self.app.player.heard(); println!("{:?} at {:.2} of {:.1}, playing {}, queue {:?} + {:?}, status {:?}, notice {:?}\n{}", self.app.title(), h.pos, h.length, self.app.playing(), self.app.state.user, self.app.state.active, self.app.status, self.app.notice, crate::times::lines().join("\n")); }
             _ => panic!("no step called {word}"),
         }
     }

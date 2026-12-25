@@ -38,7 +38,17 @@ impl Reader<'_> {
     fn point(&mut self, o: egui::Vec2) -> Pos2 { pos2(self.number(), self.number()) + o }
 }
 
-/// The points along a path; one list for each stretch without a jump, and whether it closes.
+/// The points along a path; one list for each stretch without a jump, and whether it closes. No two that touch follow each other, nor the last and the
+/// first of a closed one: between two such points a line has no direction, and its corner there shoots out as a long spike.
+fn path(d: &str) -> Vec<(Vec<Pos2>, bool)> {
+    const NEAR: f32 = 0.02;
+    let mut out = trace(d);
+    for (p, closed) in &mut out {
+        p.dedup_by(|b, a| b.distance(*a) < NEAR);
+        while *closed && p.len() > 2 && p[0].distance(p[p.len() - 1]) < NEAR { p.pop(); }
+    }
+    out
+}
 fn trace(d: &str) -> Vec<(Vec<Pos2>, bool)> {
     let mut r = Reader { b: d.as_bytes(), i: 0 };
     let mut out: Vec<(Vec<Pos2>, bool)> = Vec::new();
@@ -92,7 +102,7 @@ pub fn draw(p: &Painter, icon: &str, rect: Rect, ink: Color32) {
     let s = rect.width() / 24.0;
     for d in icon.split('|') {
         let (fill, d) = d.strip_prefix('*').map_or((false, d), |d| (true, d));
-        for (points, closed) in trace(d) {
+        for (points, closed) in path(d) {
             let points: Vec<Pos2> = points.iter().map(|q| rect.min + q.to_vec2() * s).collect();
             let line = Stroke::new(2.0 * s, ink);
             if fill { p.add(Shape::convex_polygon(points, ink, Stroke::new(s, ink))); }
@@ -103,5 +113,29 @@ pub fn draw(p: &Painter, icon: &str, rect: Rect, ink: Color32) {
                 p.add(Shape::line(points, line));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const ALL: [&str; 21] = [PLAY, PAUSE, NEXT, BACK, VOLUME, MUTED, QUEUE, SOUND, SEARCH, CLOSE, LEFT, SHUFFLE, MORE, SORT, CHECK, GRIP, PLAY_NEXT, PLAY_LAST, PLUG, REMOVE, DISC];
+    /// how far the drawn lines reach outside the icon's box, in points, at the worst of many places
+    fn outside(icon: &str, side: f32) -> f32 {
+        let ctx = egui::Context::default();
+        let mut worst = 0f32;
+        for i in 0..60 {
+            // places as scrolling gives them: any fraction, near and far from the corner
+            let at = pos2(37.0 + i as f32 * 23.37, 911.3 - i as f32 * 14.813);
+            let r = Rect::from_min_size(at, egui::Vec2::splat(side));
+            let out = ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1600.0, 1000.0))), ..Default::default() }, |ui| draw(ui.painter(), icon, r, Color32::WHITE));
+            let shapes = out.shapes.clone();
+            for scale in [1.0, 1.2, 1.5, 2.0] { for p in ctx.tessellate(shapes.clone(), scale) { if let egui::epaint::Primitive::Mesh(m) = p.primitive { for v in m.vertices { let b = r; worst = worst.max((b.min.x - v.pos.x).max(b.min.y - v.pos.y).max(v.pos.x - b.max.x).max(v.pos.y - b.max.y)); } } } }
+            out.drop_without_applying_deltas();
+        }
+        worst
+    }
+    #[test] fn no_icon_has_spikes() {
+        for icon in ALL { for side in [10.0, 14.0, 17.5, 18.0, 21.0, 24.0, 45.12, 51.2, 57.6, 83.0] { let o = outside(icon, side); assert!(o < side * 0.03 + 1.2, "{icon} at {side}: {o}"); } }
     }
 }

@@ -8,6 +8,8 @@ use crate::icons as ic;
 use crate::kit::{self, Glass, GooShape, Kit, Palette, blend, see, white};
 use crate::net::Server;
 use crate::player::Heard;
+use crate::times;
+use crate::wheel::Wheel;
 use egui::{Align2, Color32, Context, CornerRadius, Id, Order, Pos2, Rect, Response, ScrollArea, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
 use turbomusic_core::queue::Source;
 
@@ -22,7 +24,7 @@ struct Menu { goo: Goo, worn: Id, face: Option<&'static str>, title: String, ite
 /// what asked for a menu; it opens once everything is drawn
 struct Ask { from: Rect, worn: Id, face: Option<&'static str>, glass: bool, title: String, items: Vec<Item>, keyboard: bool }
 #[derive(Clone, Copy, PartialEq)]
-pub enum Sheet { Queue, Sound, Settings }
+pub enum Sheet { Queue, Sound, Settings, Times }
 
 const WIDE: f32 = 236.0;
 const ROW: f32 = 44.0;
@@ -32,7 +34,9 @@ const TOP: f32 = 50.0;
 
 pub struct View {
     k: Kit, dressed: String, pub palettes: Vec<(String, Palette)>,
-    words: String, album: Option<String>, since: f64, list: (Vec<String>, Vec<String>), made_for: (u64, String, String, bool), fresh_page: bool,
+    words: String, album: Option<String>, since: f64, list: (Vec<String>, Vec<String>), made_for: (u64, String, String, bool), of: u64, fresh_page: bool,
+    /// how the grid lay last: how far down, the first album seen, how many in a row, how high a row; and that album when the list changed under it
+    lay: (f32, usize, usize, f32), hold: Option<String>, pub wheel: Wheel, down: bool, noted: (bool, bool), copied: f64,
     menu: Option<Menu>, ask: Option<Ask>, sheet: Option<Sheet>, last_sheet: Sheet, code: String, code_error: bool,
     scrub: Option<(f32, f64)>, drag: Option<Drag>, drags: u64,
 }
@@ -59,7 +63,7 @@ impl View {
         let k = Kit::new(&app.set.palette);
         k.dress(ctx);
         ctx.set_zoom_factor(app.set.zoom);
-        View { k, dressed: app.set.palette.clone(), palettes: Palette::all().into_iter().filter(|p| p.1.dark).collect(), words: String::new(), album: None, since: 0.0, list: Default::default(), made_for: (u64::MAX, String::new(), String::new(), false), fresh_page: true, menu: None, ask: None, sheet: None, last_sheet: Sheet::Queue, code: String::new(), code_error: false, scrub: None, drag: None, drags: 0 }
+        View { k, dressed: app.set.palette.clone(), palettes: Palette::all().into_iter().filter(|p| p.1.dark).collect(), words: String::new(), album: None, since: 0.0, list: Default::default(), made_for: (u64::MAX, String::new(), String::new(), false), of: 0, fresh_page: true, lay: (0.0, 0, 1, 1.0), hold: None, wheel: Wheel::default(), down: true, noted: (false, false), copied: -9.0, menu: None, ask: None, sheet: None, last_sheet: Sheet::Queue, code: String::new(), code_error: false, scrub: None, drag: None, drags: 0 }
     }
     pub fn palette(&self) -> &Palette { &self.k.p }
 
@@ -69,7 +73,11 @@ impl View {
         if app.set.palette != self.dressed { self.k = Kit::new(&app.set.palette); self.k.dress(&ctx); self.dressed = app.set.palette.clone(); }
         app.set.zoom = ctx.zoom_factor();
         let heard = app.tick(now);
-        app.covers.turn(&ctx);
+        // the wheel's way in this picture; egui hands it to whatever lies under the pointer
+        let by = if ctx.current_pass_index() == 0 { let (dt, scale) = ctx.input(|i| (i.stable_dt, i.pixels_per_point)); self.wheel.step(dt.min(0.05), scale) } else { 0.0 };
+        if by != 0.0 { ctx.input_mut(|i| i.smooth_scroll_delta.y += by); }
+        if self.wheel.busy() { ctx.request_repaint(); }
+        app.covers.turn(&ctx, self.wheel.busy() || ctx.input(|i| i.smooth_scroll_delta.y != 0.0));
         if self.since == 0.0 { self.since = now; }
         let mut glass = Glass::default();
         let all = ctx.content_rect();
@@ -77,10 +85,11 @@ impl View {
 
         let made = (app.version, self.words.clone(), app.set.sort.clone(), app.set.down);
         if self.made_for != made {
-            // new words change the list in place, another library or order lets it come in again
-            if self.made_for.1 == made.1 { self.since = now; self.fresh_page = true; }
+            // another order or server lets the list come in again; new words, and what is new on the server, change it in place
+            let again = self.of != app.which() || self.list.0.is_empty() || (&self.made_for.2, self.made_for.3) != (&made.2, made.3);
+            if self.made_for.1 == made.1 { if again { self.since = now; self.fresh_page = true; } else if self.lay.0 > self.lay.3 / 2.0 { self.hold = self.list.0.get(self.lay.1).cloned(); } }
             self.list = app.shown(&self.words);
-            self.made_for = made;
+            (self.made_for, self.of) = (made, app.which());
         }
         if self.album.as_ref().is_some_and(|a| app.lib.album(a).is_none()) { self.album = None; }
 
@@ -94,6 +103,10 @@ impl View {
         self.pill(&ctx, app, &mut glass, all);
         crate::glass::mark(&ctx, Order::Middle);
         self.menus(&ctx, app, &mut glass, all);
+
+        app.covers.ask();
+        if !std::mem::replace(&mut self.noted.0, true) { times::note("The window is drawn"); }
+        if app.ready && !std::mem::replace(&mut self.noted.1, true) { times::note(format!("The albums are on the screen: {}", times::thousands(self.list.0.len()))); }
 
         // while a song plays the time goes on; nothing else redraws by itself
         if app.playing() { ctx.request_repaint_after_secs(0.25); }
@@ -112,8 +125,8 @@ impl View {
         if idle && !typing && self.menu.is_none() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Space)) { app.toggle(); }
         if !typing { if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::ArrowRight)) { app.skip(); } if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::ArrowLeft)) { app.back(); } }
     }
-    fn leave(&mut self, ctx: &Context) { self.album = None; self.since = ctx.input(|i| i.time); }
-    fn open_album(&mut self, ctx: &Context, id: &str) { self.album = Some(id.into()); self.since = ctx.input(|i| i.time); self.fresh_page = true; }
+    fn leave(&mut self, ctx: &Context) { self.wheel.stop(); self.album = None; self.since = ctx.input(|i| i.time); }
+    fn open_album(&mut self, ctx: &Context, id: &str) { self.wheel.stop(); self.album = Some(id.into()); self.since = ctx.input(|i| i.time); self.fresh_page = true; }
 
     fn act(&mut self, ctx: &Context, app: &mut App, a: Act) {
         match a {
@@ -186,7 +199,10 @@ impl View {
         let songs = if self.list.1.is_empty() { 0.0 } else { 44.0 + self.list.1.len() as f32 * 52.0 + 24.0 };
         let foot = BAR + EDGE * 2.0 + 8.0;
         let mut s = ScrollArea::vertical().id_salt("albums").auto_shrink(false);
-        if std::mem::take(&mut self.fresh_page) { s = s.vertical_scroll_offset(0.0); }
+        let held = self.hold.take().and_then(|id| self.list.0.iter().position(|a| *a == id));
+        if std::mem::take(&mut self.fresh_page) { self.wheel.stop(); s = s.vertical_scroll_offset(0.0); }
+        // albums came in above: the one that was looked at stays where it is
+        else if let Some(i) = held { let rows = (i / cols) as f32 - (self.lay.1 / self.lay.2) as f32; if rows != 0.0 { s = s.vertical_scroll_offset((self.lay.0 + rows * (high + gap)).max(0.0)); } }
         s.show_viewport(ui, |ui, view| {
             let (r, _) = ui.allocate_exact_size(vec2(all.width(), head + albums + songs + foot), Sense::hover());
             let at = |i: usize| Rect::from_min_size(pos2(r.left() + side + (i % cols) as f32 * (tile + gap), r.top() + head + (i / cols) as f32 * (high + gap)), vec2(tile, high));
@@ -227,6 +243,15 @@ impl View {
                     if q.clicked() { self.open_album(ui.ctx(), &id); }
                     self.context(ui, &q, &a.title, || vec![item("Play", ic::PLAY, Act::Album(id.clone(), false)), item("Shuffle", ic::SHUFFLE, Act::Album(id.clone(), true)), item("Play next", ic::PLAY_NEXT, Act::Next(a.track_ids.clone())), item("Play last", ic::PLAY_LAST, Act::Last(a.track_ids.clone())), item("Open", ic::DISC, Act::Open(id.clone()))]);
                 });
+            }
+            // what comes next: a screen and a quarter ahead, nearest first, and half a screen behind
+            if view.top() != self.lay.0 { self.down = view.top() > self.lay.0; }
+            self.lay = (view.top(), seen, cols, high + gap);
+            let row = |y: f32| ((y - head) / (high + gap)).max(0.0) as usize;
+            let (from, to) = (row(view.top()), row(view.bottom()));
+            let ahead = |down: bool, far: f32| -> Vec<usize> { if down { (to + 1..=row(view.bottom() + far)).collect() } else { (row(view.top() - far)..from).rev().collect() } };
+            for i in ahead(self.down, view.height() * 1.25).into_iter().chain(ahead(!self.down, view.height() * 0.5)) {
+                for id in self.list.0.iter().skip(i * cols).take(cols) { if let Some(c) = lib.album(id).and_then(|a| a.cover.as_deref()) { app.covers.soon(c, now); } }
             }
             if songs > 0.0 {
                 let y = r.top() + head + albums;
@@ -350,10 +375,10 @@ impl View {
             let q = layer(ctx, id, Order::Middle, r, |ui| {
                 let key = ui.scope_id().with(("key", label));
                 if !self.worn(key) { glass.bar(&k, r, 100.0); }
-                if id == "order" { self.menu_key(ui, r.center(), TOP, icon, label) } else { kit::key(ui, &k, r.center(), TOP, icon, label, self.sheet == Some(Sheet::Settings), true) }
+                if id == "order" { self.menu_key(ui, r.center(), TOP, icon, label) } else { kit::key(ui, &k, r.center(), TOP, icon, label, matches!(self.sheet, Some(Sheet::Settings | Sheet::Times)), true) }
             });
             if q.clicked() {
-                if id == "settings" { self.flip(Sheet::Settings); } else {
+                if id == "settings" { let s = if self.sheet == Some(Sheet::Times) { Sheet::Times } else { Sheet::Settings }; self.flip(s); } else {
                     let (now, down) = (app.set.sort.clone(), app.set.down);
                     let mut v: Vec<Item> = [("Release date", "released"), ("Title", "title"), ("Artist", "artist"), ("Rating", "rating"), ("Songs", "tracks")].map(|(l, o)| choice(l, now == o, Act::Order(o))).into();
                     v.push(choice(if down { "Turn the order round (now down)" } else { "Turn the order round (now up)" }, false, Act::Flip(!down)));
@@ -441,15 +466,18 @@ impl View {
     }
 
     fn pill(&mut self, ctx: &Context, app: &mut App, glass: &mut Glass, all: Rect) {
-        let Some((s, _)) = app.notice.clone() else { return };
+        // while the library comes in for the first time, that is said quietly
+        let quiet = app.notice.is_none();
+        let s = match &app.notice { Some((s, _)) => s.clone(), None if app.ready && app.reading && self.sheet.is_none() => app.status.clone(), _ => return };
         let k = self.k.clone();
-        let g = ctx.fonts_mut(|f| f.layout_job(kit::job(&s, 14.0, 550.0, k.p.fg, all.width() - 100.0)));
+        let ink = if quiet { k.p.muted } else { k.p.fg };
+        let g = ctx.fonts_mut(|f| f.layout_job(kit::job(&s, if quiet { 13.0 } else { 14.0 }, 550.0, ink, all.width() - 100.0)));
         let r = Rect::from_center_size(pos2(all.center().x, all.bottom() - BAR - EDGE - 32.0), vec2(g.size().x + 40.0, 40.0));
         glass.bar(&k, r, 100.0);
         layer(ctx, "notice", Order::Middle, r, |ui| {
             let q = ui.interact(r, ui.scope_id().with("text"), Sense::hover());
             q.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &s));
-            ui.painter().galley(r.center() - g.size() / 2.0, g, k.p.fg);
+            ui.painter().galley(r.center() - g.size() / 2.0, g, ink);
         });
     }
 
@@ -469,9 +497,9 @@ impl View {
         let top = all.top() + EDGE + TOP + 8.0;
         let foot = all.bottom() - EDGE - BAR - 8.0;
         let s = self.last_sheet;
-        let high = match s { Sheet::Queue => foot - top, Sheet::Sound => 396f32.min(foot - top), Sheet::Settings => 434f32.min(foot - top) };
-        let home = match s { Sheet::Settings => Rect::from_min_size(pos2(all.right() - EDGE - wide, top), vec2(wide, high)), _ => Rect::from_min_max(pos2(all.right() - EDGE - wide, foot - high), pos2(all.right() - EDGE, foot)) };
-        let way = if s == Sheet::Settings { -1.0 } else { 1.0 };
+        let high = match s { Sheet::Queue => foot - top, Sheet::Sound => 396f32.min(foot - top), Sheet::Settings => 434f32.min(foot - top), Sheet::Times => 380f32.min(foot - top) };
+        let home = match s { Sheet::Settings | Sheet::Times => Rect::from_min_size(pos2(all.right() - EDGE - wide, top), vec2(wide, high)), _ => Rect::from_min_max(pos2(all.right() - EDGE - wide, foot - high), pos2(all.right() - EDGE, foot)) };
+        let way = if matches!(s, Sheet::Settings | Sheet::Times) { -1.0 } else { 1.0 };
         let r = home.translate(vec2(0.0, way * (1.0 - g) * 60.0));
         let seen = (g * 1.3).clamp(0.0, 1.0);
         glass.sheet(&self.k, r, 34.0, seen);
@@ -480,17 +508,17 @@ impl View {
             ui.multiply_opacity(seen);
             ui.set_clip_rect(r);
             let k = self.k.clone();
-            let title = match s { Sheet::Queue => "Queue", Sheet::Sound => "Sound", Sheet::Settings => "Server and settings" };
+            let title = match s { Sheet::Queue => "Queue", Sheet::Sound => "Sound", Sheet::Settings => "Server and settings", Sheet::Times => "Times" };
             kit::text(ui.painter(), pos2(r.left() + 24.0, r.top() + 34.0), Align2::LEFT_CENTER, title, 20.0, 700.0, k.p.fg, r.width() - 130.0);
             shut = kit::key(ui, &k, pos2(r.right() - 32.0, r.top() + 34.0), 40.0, ic::CLOSE, "Close", false, true).clicked();
             match s { Sheet::Queue => self.queue(ui, app, r), _ => {
                 // on a small window the rest is scrolled to
                 let body = Rect::from_min_max(pos2(r.left(), r.top() + 58.0), pos2(r.right(), r.bottom() - 6.0));
-                let need = if s == Sheet::Sound { 334.0 } else { 372.0 };
-                part(ui, body, "body", |ui| { ui.set_clip_rect(body); ScrollArea::vertical().id_salt(s == Sheet::Sound).auto_shrink(false).show(ui, |ui| {
+                let need = match s { Sheet::Sound => 334.0, Sheet::Times => self.times_high(ui, r.width() - 48.0), _ => 372.0 };
+                part(ui, body, "body", |ui| { ui.set_clip_rect(body); ScrollArea::vertical().id_salt(("sheet", s as u8)).auto_shrink(false).show(ui, |ui| {
                     let (b, _) = ui.allocate_exact_size(vec2(body.width(), need), Sense::hover());
                     let r = Rect::from_min_size(b.min - vec2(0.0, 58.0), r.size());
-                    if s == Sheet::Sound { self.sound(ui, app, glass, r) } else { self.settings(ui, app, r) }
+                    match s { Sheet::Sound => self.sound(ui, app, glass, r), Sheet::Times => self.times(ui, r), _ => self.settings(ui, app, r) }
                 }) });
             } }
         });
@@ -617,7 +645,9 @@ impl View {
             let host = s.url.split("//").nth(1).unwrap_or(&s.url).to_owned();
             let say = if app.status.is_empty() { format!("{host}: {} albums, {} songs", app.lib.albums.len(), app.lib.tracks().count()) } else { format!("{host}: {}", app.status) };
             y += kit::lines(ui.painter(), pos2(x, y), &say, 13.5, 400.0, k.p.muted, wide) + 14.0;
-            if kit::button(ui, &k, pos2(x, y), "Go back to the demo", Some(ic::DISC), false).0.clicked() { app.connect(None); self.album = None; }
+            let (demo, end) = kit::button(ui, &k, pos2(x, y), "Go back to the demo", Some(ic::DISC), false);
+            if demo.clicked() { app.connect(None); self.album = None; }
+            if kit::button(ui, &k, pos2(end + 8.0, y), "Loading times", None, false).0.clicked() { self.flip(Sheet::Times); }
             y += 58.0;
         } else {
             y += kit::lines(ui.painter(), pos2(x, y), "To play your own music, make a pairing code in TurboMusic: Settings, Server, Pair a device. Paste it here.", 13.5, 400.0, k.p.muted, wide) + 12.0;
@@ -654,6 +684,22 @@ impl View {
             kit::text(ui.painter(), q.rect.center(), Align2::CENTER_CENTER, words, 19.0, 500.0, k.p.fg, 30.0);
             if q.clicked() { ui.ctx().set_zoom_factor(((z + by) * 10.0).round().clamp(5.0, 25.0) / 10.0); }
         }
+    }
+
+    /// How long things took, to read or to copy.
+    fn times_high(&self, ui: &Ui, wide: f32) -> f32 { times::lines().iter().map(|l| ui.painter().layout_job(kit::wrapped(l, 13.0, 450.0, self.k.p.fg, wide)).size().y + 7.0).sum::<f32>() + 110.0 }
+    fn times(&mut self, ui: &mut Ui, r: Rect) {
+        let k = self.k.clone();
+        let (x, wide) = (r.left() + 24.0, r.width() - 48.0);
+        let mut y = r.top() + 68.0;
+        let lines = times::lines();
+        for (i, l) in lines.iter().enumerate() { y += kit::lines(ui.painter(), pos2(x, y), l, 13.0, 450.0, if i == 0 { k.p.muted } else { k.p.fg }, wide) + 7.0; }
+        let now = ui.input(|i| i.time);
+        let fresh = now - self.copied < 2.0;
+        if fresh { ui.ctx().request_repaint_after_secs(0.5); }
+        let (q, end) = kit::button(ui, &k, pos2(x, y + 9.0), if fresh { "Copied" } else { "Copy" }, None, true);
+        if q.clicked() { ui.ctx().copy_text(lines.join("\n")); self.copied = now; }
+        if kit::button(ui, &k, pos2(end + 8.0, y + 9.0), "Back", None, false).0.clicked() { self.flip(Sheet::Settings); }
     }
 
     fn menus(&mut self, ctx: &Context, app: &mut App, glass: &mut Glass, all: Rect) {
