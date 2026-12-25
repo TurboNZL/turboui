@@ -1,0 +1,107 @@
+//! Lucide's icons (ISC, assets/kit/Lucide-LICENSE.txt) as lines. One string each: the drawing's paths, `|` between them; `*` in front fills it.
+
+use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, pos2};
+
+pub const PLAY: &str = "*M6 3 20 12 6 21z";
+pub const PAUSE: &str = "*M15 4h2a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-2a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z|*M7 4h2a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z";
+pub const NEXT: &str = "*M5 4 15 12 5 20z|M19 5V19";
+pub const BACK: &str = "*M19 20 9 12 19 4z|M5 19V5";
+pub const VOLUME: &str = "M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z|M16 9a5 5 0 0 1 0 6|M19.364 18.364a9 9 0 0 0 0-12.728";
+pub const MUTED: &str = "M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z|M22 9 16 15|M16 9 22 15";
+pub const QUEUE: &str = "M21 15V6|M18.5 18a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z|M12 12H3|M16 6H3|M12 18H3";
+pub const SOUND: &str = "M4 21V14|M4 10V3|M12 21V12|M12 8V3|M20 21V16|M20 12V3|M2 14H6|M10 8H14|M18 16H22";
+pub const SEARCH: &str = "M19 11a8 8 0 1 1-16 0a8 8 0 1 1 16 0z|m21 21-4.3-4.3";
+pub const CLOSE: &str = "M18 6 6 18|m6 6 12 12";
+pub const LEFT: &str = "m12 19-7-7 7-7|M19 12H5";
+pub const SHUFFLE: &str = "m18 14 4 4-4 4|m18 2 4 4-4 4|M2 18h1.973a4 4 0 0 0 3.3-1.7l5.454-8.6a4 4 0 0 1 3.3-1.7H22|M2 6h1.972a4 4 0 0 1 3.6 2.2|M22 18h-6.041a4 4 0 0 1-3.3-1.8l-.359-.45";
+pub const MORE: &str = "*M13.2 12a1.2 1.2 0 1 1-2.4 0a1.2 1.2 0 1 1 2.4 0z|*M20.2 12a1.2 1.2 0 1 1-2.4 0a1.2 1.2 0 1 1 2.4 0z|*M6.2 12a1.2 1.2 0 1 1-2.4 0a1.2 1.2 0 1 1 2.4 0z";
+pub const SORT: &str = "m21 16-4 4-4-4|M17 20V4|m3 8 4-4 4 4|M7 4v16";
+pub const CHECK: &str = "M20 6 9 17l-5-5";
+pub const GRIP: &str = "*M10 12a1 1 0 1 1-2 0a1 1 0 1 1 2 0z|*M10 5a1 1 0 1 1-2 0a1 1 0 1 1 2 0z|*M10 19a1 1 0 1 1-2 0a1 1 0 1 1 2 0z|*M16 12a1 1 0 1 1-2 0a1 1 0 1 1 2 0z|*M16 5a1 1 0 1 1-2 0a1 1 0 1 1 2 0z|*M16 19a1 1 0 1 1-2 0a1 1 0 1 1 2 0z";
+pub const PLAY_NEXT: &str = "M16 12H3|M16 18H3|M10 6H3|M21 18V8a2 2 0 0 0-2-2h-5|m16 8-2-2 2-2";
+pub const PLAY_LAST: &str = "M16 12H3|M16 6H3|M10 18H3|M21 6v10a2 2 0 0 1-2 2h-5|m16 16-2 2 2 2";
+pub const PLUG: &str = "M12 22v-5|M9 8V2|M15 8V2|M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z";
+pub const REMOVE: &str = "M3 6h18|M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6|M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2|M10 11V17|M14 11V17";
+pub const DISC: &str = "M22 12a10 10 0 1 1-20 0a10 10 0 1 1 20 0z|M14 12a2 2 0 1 1-4 0a2 2 0 1 1 4 0z";
+
+struct Reader<'a> { b: &'a [u8], i: usize }
+impl Reader<'_> {
+    fn skip(&mut self) { while self.i < self.b.len() && matches!(self.b[self.i], b' ' | b',') { self.i += 1; } }
+    fn command(&mut self) -> Option<u8> { self.skip(); let c = *self.b.get(self.i)?; c.is_ascii_alphabetic().then(|| { self.i += 1; c }) }
+    fn number(&mut self) -> f32 {
+        self.skip();
+        let (from, mut dot) = (self.i, false);
+        while let Some(&c) = self.b.get(self.i) { if c.is_ascii_digit() || (c == b'-' && self.i == from) || (c == b'.' && !dot) { dot |= c == b'.'; self.i += 1; } else { break; } }
+        std::str::from_utf8(&self.b[from..self.i]).ok().and_then(|x| x.parse().ok()).unwrap_or(0.0)
+    }
+    fn flag(&mut self) -> bool { self.skip(); self.i += 1; self.b.get(self.i - 1) == Some(&b'1') }
+    fn point(&mut self, o: egui::Vec2) -> Pos2 { pos2(self.number(), self.number()) + o }
+}
+
+/// The points along a path; one list for each stretch without a jump, and whether it closes.
+fn trace(d: &str) -> Vec<(Vec<Pos2>, bool)> {
+    let mut r = Reader { b: d.as_bytes(), i: 0 };
+    let mut out: Vec<(Vec<Pos2>, bool)> = Vec::new();
+    let (mut at, mut start, mut cmd) = (Pos2::ZERO, Pos2::ZERO, b'M');
+    loop {
+        r.skip();
+        if r.i >= r.b.len() { return out; }
+        // without a letter the last command goes on
+        if let Some(c) = r.command() { cmd = c; }
+        let rel = cmd.is_ascii_lowercase();
+        let o = if rel { at.to_vec2() } else { egui::Vec2::ZERO };
+        if cmd.eq_ignore_ascii_case(&b'M') { at = r.point(o); start = at; out.push((vec![at], false)); cmd = if rel { b'l' } else { b'L' }; continue; }
+        let Some(line) = out.last_mut() else { return out };
+        match cmd.to_ascii_uppercase() {
+            b'Z' => { line.1 = true; at = start; continue; }
+            b'L' => at = r.point(o),
+            b'H' => at.x = r.number() + o.x,
+            b'V' => at.y = r.number() + o.y,
+            b'C' => {
+                let p = [at, r.point(o), r.point(o), r.point(o)].map(Pos2::to_vec2);
+                for k in 1..8 { let t = k as f32 / 8.0; let u = 1.0 - t; line.0.push((p[0] * u * u * u + p[1] * 3.0 * u * u * t + p[2] * 3.0 * u * t * t + p[3] * t * t * t).to_pos2()); }
+                at = p[3].to_pos2();
+            }
+            b'A' => {
+                let (round, _, _, large, sweep) = (r.number(), r.number(), r.number(), r.flag(), r.flag());
+                let to = r.point(o);
+                arc(&mut line.0, at, to, round, large, sweep);
+                at = to;
+                continue;
+            }
+            _ => return out,
+        }
+        line.0.push(at);
+    }
+}
+
+fn arc(out: &mut Vec<Pos2>, a: Pos2, b: Pos2, r: f32, large: bool, sweep: bool) {
+    let half = (a - b) / 2.0;
+    let r = r.max(half.length());
+    let k = ((r * r - half.length_sq()).max(0.0) / half.length_sq().max(1e-6)).sqrt() * if large == sweep { -1.0 } else { 1.0 };
+    let c = a.lerp(b, 0.5) + egui::vec2(half.y, -half.x) * k;
+    let (f, t) = ((a - c).angle(), (b - c).angle());
+    let mut turn = t - f;
+    if sweep && turn < 0.0 { turn += std::f32::consts::TAU; }
+    if !sweep && turn > 0.0 { turn -= std::f32::consts::TAU; }
+    let n = ((turn.abs() * r.sqrt() * 2.2) as usize).max(3);
+    for i in 1..=n { out.push(c + r * egui::Vec2::angled(f + turn * i as f32 / n as f32)); }
+}
+
+pub fn draw(p: &Painter, icon: &str, rect: Rect, ink: Color32) {
+    let s = rect.width() / 24.0;
+    for d in icon.split('|') {
+        let (fill, d) = d.strip_prefix('*').map_or((false, d), |d| (true, d));
+        for (points, closed) in trace(d) {
+            let points: Vec<Pos2> = points.iter().map(|q| rect.min + q.to_vec2() * s).collect();
+            let line = Stroke::new(2.0 * s, ink);
+            if fill { p.add(Shape::convex_polygon(points, ink, Stroke::new(s, ink))); }
+            else if closed { p.add(Shape::closed_line(points, line)); }
+            else {
+                // lines end round, as Lucide draws them
+                for end in [points[0], points[points.len() - 1]] { p.circle_filled(end, s * 0.96, ink); }
+                p.add(Shape::line(points, line));
+            }
+        }
+    }
+}

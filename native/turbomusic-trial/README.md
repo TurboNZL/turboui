@@ -1,0 +1,54 @@
+# TurboMusic, egui trial
+
+Step 2 of TurboMusic's `docs/development/NATIVE_PLAN.md`: a throwaway-sized desktop app, so the owner can judge egui. One album list, one player bar, Liquid Glass in the dark. Nothing here is meant to be kept as it is.
+
+- **Look:** copied from the Compose kit in turboengine (`modules/compose-kit`, `2096720`). `assets/kit/looks.json` and `palettes.json` are the kit's own files, read by `src/kit.rs`. Do not retype their values; copy newer files over them.
+- **Rules:** the library, the order of the queue and the ratings come from TurboMusic's `native/core` (`5dd17c4` in `Cargo.toml`).
+- **Read only:** the app sends GET requests to the server and nothing else. No votes, plays or edits.
+- **Its own folders:** `~/.config`, `~/.local/share` and `~/.cache`, each under `turbomusic-egui-trial`. The access token from the pairing code is in `settings.json` there, readable by the user only. TurboMusic's own folders are never opened.
+- **No updater.**
+
+## Where things are
+| File | What |
+|---|---|
+| `src/main.rs` | the window, when to redraw |
+| `src/app.rs` | what the app knows and does: server, queue, playing |
+| `src/ui.rs` | the pages, sheets and menus |
+| `src/kit.rs`, `icons.rs`, `goo.rs` | the kit's parts in egui |
+| `src/glass.rs`, `glass.wgsl` | the glass: egui is drawn in layers, blurred and bent between them |
+| `src/player.rs`, `decode.rs`, `resample.rs`, `eq.rs` | sound: MP3, M4A, Opus, OGG, FLAC, WAV; gapless, crossfade, ten bands |
+| `src/net.rs`, `covers.rs` | pairing code, library, streamed songs, covers |
+| `src/media.rs` | media keys (MPRIS) |
+| `src/demo.rs` | the built-in library; `scripts/demo.sh` makes its files |
+| `src/shot.rs` | the app without a window, for pictures and repeatable tries |
+
+## Building
+Ubuntu packages: `libasound2-dev pkg-config cmake`. Then `cargo test --release`, `cargo build --release`, `scripts/deb.sh 0.1.1`.
+
+    target/release/turbomusic-egui-trial --steps "wait 1; click 330,200; wait 1; png a.png; tree a.txt; say"
+
+draws without a window. `--times` prints how long the start took. A push to `claude/turbomusic-desktop-trial` builds, tests and publishes a test build on this repository's releases.
+
+## Measured
+25 Dec 2026, all on one 8-core machine **with no graphics card and no sound card**: drawn in software (llvmpipe), made-up library of 500 albums, 5,000 songs and 8,000 votes, on a local server. Electron is the released TurboMusic 2026.12.162 with its own server part running, on the same display and the same library.
+
+| | egui trial | Electron |
+|---|---|---|
+| Library on the screen | 0.26 s (0.58 s the first time, when it is fetched) | 0.72 s |
+| Memory, album list open (PSS) | 239 MB, 1 process | 554 MB, 6 processes |
+| Memory after scrolling | 260 MB | 732 MB |
+| Memory while a song plays | 277 MB | not measured |
+| Program size | 32 MB | 111 MB as a .deb |
+
+The trial does far less than the real app, so part of the gap will close as it grows. Software drawing also adds memory a graphics card would not. Processor use is not compared: software drawing makes that meaningless.
+The trial draws nothing while idle, and 4 pictures a second while a song plays.
+
+## Checked, and how
+- **By test:** every format decodes to its exact length, jumps land on the exact sample, no gap between songs of one piece, crossfade, each equaliser band, a stream that is cut off and resumes.
+- **By script, without a window:** search, menus (also right-click and Shift+F10), dragging in the queue and Alt+arrows, a wrong pairing code, small and large windows, the names a screen reader gets.
+- **In a real window here:** X11 (Xvfb) and Wayland (Weston), typing, Space, Ctrl+F, media keys over MPRIS.
+- **Not checked:** a real graphics card, a real sound card (nobody has listened to it), KDE itself, a real screen reader (Orca), Cloudflare Access, a real library.
+
+## Known limits
+- M4A is AAC-LC only; HE-AAC does not play.
+- The song that plays is held in memory whole.

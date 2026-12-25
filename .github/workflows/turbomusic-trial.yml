@@ -1,0 +1,44 @@
+name: TurboMusic egui trial
+on:
+  push:
+    branches: [claude/turbomusic-desktop-trial]
+    paths: ['native/turbomusic-trial/**', '.github/workflows/turbomusic-trial.yml']
+permissions:
+  contents: write
+concurrency: { group: turbomusic-trial, cancel-in-progress: true }
+jobs:
+  linux:
+    runs-on: ubuntu-22.04 # the older glibc, so that it also starts on older systems
+    defaults: { run: { working-directory: native/turbomusic-trial } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native/turbomusic-trial/target
+          key: tm-trial-${{ hashFiles('native/turbomusic-trial/Cargo.lock') }}-${{ github.run_number }}
+          restore-keys: tm-trial-${{ hashFiles('native/turbomusic-trial/Cargo.lock') }}-
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq libasound2-dev pkg-config cmake mesa-vulkan-drivers xvfb dbus-x11
+      - run: cargo test --release --locked
+      - run: cargo build --release --locked
+      - run: scripts/deb.sh 0.1.${{ github.run_number }}
+      - name: Install the package and open it
+        run: |
+          sudo apt-get install -y ./out/*.deb
+          mkdir -p shots
+          turbomusic-egui-trial --steps "wait 1; png shots/grid.png; click 330,200; wait 1; click 330,265; wait 1; png shots/album.png; say" | tee shots/say.txt
+          grep -q 'playing true' shots/say.txt
+          (timeout 15 xvfb-run -a dbus-run-session turbomusic-egui-trial --times || true) | tee shots/times.txt
+          grep -q 'library on the screen' shots/times.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots, path: native/turbomusic-trial/shots }
+      - name: Publish
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          cp target/release/turbomusic-egui-trial out/turbomusic-egui-trial-linux-x86_64
+          gh release create turbomusic-egui-trial-${{ github.run_number }} out/* --prerelease --target "$GITHUB_SHA" \
+            --title "TurboMusic, egui trial ${{ github.run_number }}" \
+            --notes "A small try-out of TurboMusic as a native desktop program, for Linux x86_64. It opens with a built-in demo library and only reads from a server. Install the .deb, or run the plain file."

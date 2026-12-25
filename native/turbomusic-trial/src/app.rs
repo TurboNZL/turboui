@@ -1,0 +1,382 @@
+//! What the app knows and does. The library, the order of the queue and the ratings come from TurboMusic's own core; nothing is ever sent to the server.
+
+use crate::covers::Covers;
+use crate::eq::Bands;
+use crate::net::{Client, Server};
+use crate::player::{Fade, Heard, Player, Song};
+use crate::demo;
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::Arc;
+use std::time::Duration;
+use turbomusic_core::library::{Library, Tables, filters, sort};
+use turbomusic_core::queue::{self, Rule, Source, State};
+use turbomusic_core::sync::{self, Record, Replica};
+
+type Wake = Arc<dyn Fn() + Send + Sync>;
+
+fn folder(var: &str, home: &str) -> PathBuf {
+    let base = std::env::var_os(var).map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(home));
+    base.join("turbomusic-egui-trial")
+}
+/// Written beside it first, so that a crash never leaves half a file. Only the user can read it.
+fn save(file: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    if let Some(d) = file.parent() { std::fs::create_dir_all(d)?; }
+    let tmp = file.with_extension("new");
+    let _ = std::fs::remove_file(&tmp);
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
+    f.write_all(bytes)?;
+    f.sync_all()?;
+    std::fs::rename(tmp, file)
+}
+
+#[derive(Clone, PartialEq)]
+pub struct Settings { pub volume: f32, pub crossfade: f64, pub bands: Bands, pub sort: String, pub down: bool, pub zoom: f32, pub palette: String, pub server: Option<Server> }
+impl Settings {
+    fn file() -> PathBuf { folder("XDG_CONFIG_HOME", ".config").join("settings.json") }
+    fn read() -> Settings {
+        let v: Value = std::fs::read(Settings::file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let n = |k: &str, or: f64, lo: f64, hi: f64| v[k].as_f64().unwrap_or(or).clamp(lo, hi);
+        let mut bands = [0.0; 10];
+        for (i, b) in bands.iter_mut().enumerate() { *b = v["bands"][i].as_f64().unwrap_or(0.0).clamp(-12.0, 12.0) as f32; }
+        Settings { volume: n("volume", 0.8, 0.0, 1.0) as f32, crossfade: n("crossfade", 0.0, 0.0, 12.0), bands, sort: v["sort"].as_str().unwrap_or("released").into(), down: v["down"].as_bool().unwrap_or(true), zoom: n("zoom", 1.0, 0.5, 2.5) as f32, palette: v["palette"].as_str().unwrap_or("purple").into(), server: Server::read(&v["server"]) }
+    }
+    fn write(&self) {
+        let v = json!({ "volume": self.volume, "crossfade": self.crossfade, "bands": self.bands, "sort": self.sort, "down": self.down, "zoom": self.zoom, "palette": self.palette, "server": self.server.as_ref().map(Server::json) });
+        if let Err(e) = save(&Settings::file(), v.to_string().as_bytes()) { eprintln!("settings: {e}"); }
+    }
+}
+
+enum News { Library(u64, Box<Library>, Vec<Rule>), Status(u64, String) }
+
+fn build(records: impl Iterator<Item = Record>) -> (Library, Vec<Rule>) {
+    let mut t = Tables::default();
+    for r in records.filter(|r| !r.deleted) { t.add(&r.table, &r.id, &r.data); }
+    let lib = Library::build(t);
+    let rules = lib.profile.as_ref().and_then(|p| p.data.get("playbackRules")).and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|r| serde_json::from_value(r.clone()).ok()).collect()).unwrap_or_default();
+    (lib, rules)
+}
+
+/// Keeps a copy of the server's library on this computer and follows it. Runs until another server is chosen.
+fn follow(server: Server, me: u64, live: Arc<AtomicU64>, tx: Sender<News>, wake: Wake) {
+    let on = || live.load(Relaxed) == me;
+    let say = |s: &str| { let _ = tx.send(News::Status(me, s.into())); wake(); };
+    let name: String = server.url.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3)).to_string();
+    let file = folder("XDG_DATA_HOME", ".local/share").join(format!("library-{name}.json"));
+    // the records are only in memory while there is something new
+    let load = || -> (Replica, Vec<String>) {
+        let mut v: Value = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let cursor = v["cursor"].as_u64().unwrap_or(0);
+        let records = match v["records"].take() { Value::Array(a) => a.iter().filter_map(sync::read).collect(), _ => Vec::new() };
+        let tables = v["tables"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
+        (Replica::load("", "egui-trial", records, Vec::new(), cursor), tables)
+    };
+    let client = Client::new(server);
+    let show = |r: &Replica, tables: &[String]| { let (lib, rules) = build(tables.iter().flat_map(|t| r.table(t).iter().cloned())); let _ = tx.send(News::Library(me, Box::new(lib), rules)); wake(); };
+    say("Opening your library…");
+    let (first, mut tables) = load();
+    let mut cursor = first.cursor;
+    if cursor > 0 { show(&first, &tables); }
+    let mut held = (cursor == 0).then_some(first);
+    while on() {
+        match client.pull(cursor) {
+            Err(e) => { held = None; say(&e); for _ in 0..30 { if !on() { return; } std::thread::sleep(Duration::from_secs(1)); } }
+            Ok(mut page) => {
+                let got = match page["records"].take() { Value::Array(a) => a, _ => Vec::new() };
+                let next = page["cursor"].as_u64().unwrap_or(cursor);
+                if got.is_empty() || next <= cursor {
+                    if let Some(r) = held.take() {
+                        show(&r, &tables);
+                        let all: Vec<&Record> = tables.iter().flat_map(|t| r.table(t)).collect();
+                        match serde_json::to_vec(&json!({ "cursor": r.cursor, "tables": tables, "records": all })) { Ok(b) => if let Err(e) = save(&file, &b) { eprintln!("library: {e}"); }, Err(e) => eprintln!("library: {e}") }
+                    }
+                    say("");
+                    for _ in 0..60 { if !on() { return; } std::thread::sleep(Duration::from_secs(1)); }
+                    continue;
+                }
+                let r = held.get_or_insert_with(|| load().0);
+                for t in got.iter().filter_map(|r| r["table"].as_str()) { if !tables.iter().any(|x| x == t) { tables.push(t.into()); } }
+                r.pulled(got.iter().filter_map(sync::read).collect(), next);
+                cursor = next;
+                say(&format!("Reading your library… {} records", tables.iter().map(|t| r.table(t).len()).sum::<usize>()));
+            }
+        }
+    }
+}
+
+struct Next { key: u64, state: State, source: Option<Source> }
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Part { User, List }
+
+pub struct App {
+    pub lib: Arc<Library>, rules: Vec<Rule>, pub ready: bool, pub status: String, pub notice: Option<(String, f64)>,
+    pub set: Settings, saved: Settings, dirty_since: Option<f64>, keep: bool,
+    pub state: State, pub source: Source, history: Vec<String>,
+    pub player: Player, playing: u64, next: Option<Next>, keys: u64, began: bool, pub over: bool,
+    pub covers: Covers, client: Option<Client>,
+    live: Arc<AtomicU64>, tx: Sender<News>, rx: Receiver<News>, wake: Wake,
+    dice: u64,
+    /// goes up whenever the library changes
+    pub version: u64,
+}
+
+impl App {
+    pub fn new(ctx: &egui::Context, keep: bool) -> App {
+        let set = if keep { Settings::read() } else { Settings { server: None, ..Settings::read_defaults() } };
+        let (tx, rx) = channel();
+        let c = ctx.clone();
+        let wake: Wake = Arc::new(move || c.request_repaint());
+        let w = wake.clone();
+        let player = Player::new(move || w());
+        player.volume(loud(set.volume));
+        player.bands(set.bands);
+        let covers = Covers::new(ctx, folder("XDG_CACHE_HOME", ".cache").join("covers"));
+        let dice = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64) | 1;
+        let mut me = App { lib: Arc::new(Library::build(Tables::default())), rules: Vec::new(), ready: false, status: String::new(), notice: None, saved: set.clone(), set, dirty_since: None, keep, state: State::default(), source: Source { kind: "album".into(), id: None }, history: Vec::new(), player, playing: 0, next: None, keys: 0, began: false, over: true, covers, client: None, live: Arc::new(AtomicU64::new(0)), tx, rx, wake, dice, version: 0 };
+        me.connect(me.set.server.clone());
+        me
+    }
+
+    /// None: the demo library.
+    pub fn connect(&mut self, server: Option<Server>) {
+        let me = self.live.fetch_add(1, Relaxed) + 1;
+        self.player.stop();
+        (self.state, self.history, self.next, self.playing, self.over) = (State::default(), Vec::new(), None, 0, true);
+        self.client = server.clone().map(Client::new);
+        self.covers.client(self.client.clone());
+        self.status = String::new();
+        self.ready = false;
+        self.set.server = server.clone();
+        let (live, tx, wake) = (self.live.clone(), self.tx.clone(), self.wake.clone());
+        match server {
+            None => { let (lib, rules) = build(demo::records().iter().filter_map(sync::read)); self.take(lib, rules); }
+            Some(s) => { self.lib = Arc::new(Library::build(Tables::default())); self.version += 1; let _ = std::thread::Builder::new().name("library".into()).spawn(move || follow(s, me, live, tx, wake)); }
+        }
+    }
+    fn take(&mut self, lib: Library, rules: Vec<Rule>) { self.lib = Arc::new(lib); self.rules = rules; self.ready = true; self.version += 1; }
+
+    fn key(&mut self) -> u64 { self.keys += 1; self.keys }
+    fn chance(&mut self) -> f64 { self.dice ^= self.dice << 13; self.dice ^= self.dice >> 7; self.dice ^= self.dice << 17; (self.dice >> 11) as f64 / (1u64 << 53) as f64 }
+    pub fn say(&mut self, s: impl Into<String>) { self.notice = Some((s.into(), -1.0)); (self.wake)(); }
+
+    pub fn can_play(&self, id: &str) -> bool { self.lib.track(id).is_some_and(|t| t.file.is_some()) }
+    fn song(&mut self, id: &str) -> Option<Song> {
+        let file = self.lib.track(id)?.file.clone()?;
+        let client = self.client.clone();
+        Some(Song { key: self.key(), open: Box::new(move || match client { Some(c) => Ok(Box::new(c.stream(&file)?)), None => demo::song(&file) }) })
+    }
+    fn begin(&mut self, id: &str) {
+        self.next = None;
+        let Some(song) = self.song(id) else { return };
+        (self.playing, self.began, self.over) = (song.key, false, false);
+        self.player.play(song, 0.0);
+        self.prepare();
+    }
+    /// Works out what comes after this song and hands it to the player, so that it can follow without a gap.
+    fn prepare(&mut self) {
+        if self.over { return; }
+        let (mut s, mut source) = (self.state.clone(), None);
+        loop {
+            let (n, carried) = queue::advance(&s, &self.rules, Some(source.as_ref().map_or(&self.source.kind, |c: &Source| &c.kind)));
+            s = n;
+            if carried.is_some() { source = carried; }
+            match &s.current_id { None => { self.next = None; self.player.next(None); return; } Some(id) if self.can_play(id) => break, _ => {} }
+        }
+        let (Some(from), Some(to)) = (self.state.current_id.clone(), s.current_id.clone()) else { return };
+        let f = queue::crossfade(&self.rules, &from, &to, self.set.crossfade, Some(&self.source.kind));
+        let fade = Fade { seconds: f.seconds, shift: f.shift, fade_out: f.fade_out, fade_in: f.fade_in };
+        // the same song as before: only its fade can have changed
+        let kept = self.next.as_ref().filter(|n| n.state.current_id == s.current_id).map(|n| n.key);
+        let Some(mut song) = self.song(&to) else { return };
+        if let Some(k) = kept { song.key = k; }
+        self.next = Some(Next { key: song.key, state: s, source });
+        self.player.next(Some((song, fade)));
+    }
+    fn arrive(&mut self, n: Next) {
+        self.history = queue::push_history(&self.history, self.state.current_id.as_deref(), 200);
+        if let Some(s) = n.source { self.source = s; }
+        self.state = n.state;
+        (self.playing, self.began) = (n.key, true);
+        self.prepare();
+    }
+
+    /// Called often: follows what is heard. Answers what is heard now.
+    pub fn tick(&mut self, now: f64) -> Heard {
+        while let Ok(n) = self.rx.try_recv() {
+            let me = self.live.load(Relaxed);
+            match n { News::Library(g, lib, rules) if g == me => { self.take(*lib, rules); self.prepare(); } News::Status(g, s) if g == me => self.status = s, _ => {} }
+        }
+        for (key, why) in self.player.failures() {
+            if self.over { continue; }
+            if key == self.playing { let t = self.title(); self.say(format!("{t}: {why}")); self.skip(); }
+            else if let Some(n) = self.next.take_if(|n| n.key == key) {
+                let t = n.state.current_id.as_deref().and_then(|i| self.lib.track(i)).map_or(String::new(), |t| t.title.clone());
+                self.say(format!("{t}: {why}"));
+                // it is passed over: what follows it follows this one
+                let cur = self.state.current_id.clone();
+                if let Some(s) = n.source { self.source = s; }
+                self.state = State { current_id: cur, ..n.state };
+                self.prepare();
+            }
+        }
+        let h = self.player.heard();
+        if h.key != 0 && h.key == self.playing { self.began = true; }
+        if let Some(n) = self.next.take_if(|n| n.key == h.key) { self.arrive(n); }
+        else if h.key == 0 && !h.loading && self.began && !self.over && self.next.is_none() { self.over = true; }
+        if let Some(n) = &mut self.notice { if n.1 < 0.0 { n.1 = now; } }
+        if self.notice.as_ref().is_some_and(|n| now - n.1 > 6.0) { self.notice = None; }
+        self.keep_settings(now);
+        h
+    }
+    /// Settings are written a moment after the last change, not at every step of a slider.
+    fn keep_settings(&mut self, now: f64) {
+        if self.set == self.saved { self.dirty_since = None; return; }
+        if *self.dirty_since.get_or_insert(now) + 0.7 < now { self.write_settings(); }
+    }
+    pub fn write_settings(&mut self) { if self.keep && self.set != self.saved { self.set.write(); } self.saved = self.set.clone(); self.dirty_since = None; }
+    pub fn unsaved(&self) -> bool { self.dirty_since.is_some() }
+
+    pub fn title(&self) -> String { self.current().map_or(String::new(), |t| t.title.clone()) }
+    pub fn current(&self) -> Option<&turbomusic_core::library::Track> { self.lib.track(self.state.current_id.as_deref()?) }
+    pub fn playing(&self) -> bool { !self.over && !self.player.paused() }
+
+    // ---- what the buttons do
+    pub fn play_list(&mut self, list: &[String], at: Option<&str>, source: Source, shuffled: bool) {
+        let mut ids: Vec<String> = list.iter().filter(|i| self.can_play(i)).cloned().collect();
+        if ids.is_empty() { return self.say("None of these songs has a sound file"); }
+        if shuffled { let mut rolls: Vec<f64> = (0..ids.len()).map(|_| self.chance()).collect(); ids = queue::shuffle(&ids, &self.rules, || rolls.pop().unwrap_or(0.0)); }
+        let first = at.filter(|a| ids.iter().any(|i| i == a)).map_or(ids[0].clone(), str::to_owned);
+        self.history = queue::push_history(&self.history, self.state.current_id.as_deref(), 200);
+        self.state = queue::play_list(&self.state, &self.source, &first, &ids, &source, &self.rules, false);
+        self.source = source;
+        self.begin(&first);
+    }
+    pub fn play_album(&mut self, album: &str, at: Option<&str>, shuffled: bool) { if let Some(a) = self.lib.clone().album(album) { self.play_list(&a.track_ids, at, Source { kind: "album".into(), id: Some(album.into()) }, shuffled); } }
+    pub fn play_next(&mut self, ids: &[String]) { let ids: Vec<String> = ids.iter().filter(|i| self.can_play(i)).cloned().collect(); if ids.is_empty() { return self.say("There is no sound file for this"); } self.state.user.splice(0..0, ids); self.queued("Plays next"); }
+    pub fn play_last(&mut self, ids: &[String]) { for id in ids { if self.can_play(id) { self.state = queue::play_last(&self.state, id, None); } } self.queued("Added to the end of the queue"); }
+    fn queued(&mut self, s: &str) { if self.over && self.state.current_id.is_none() { let (st, src) = queue::advance(&self.state, &self.rules, None); self.state = st; if let Some(s) = src { self.source = s; } if let Some(id) = self.state.current_id.clone() { self.begin(&id); } } else { self.say(s); self.prepare(); } }
+    pub fn toggle(&mut self) {
+        if self.over { if let Some(id) = self.state.current_id.clone() { self.begin(&id); } return; }
+        let p = !self.player.paused();
+        self.player.pause(p);
+    }
+    /// Next: at once, without the fade.
+    pub fn skip(&mut self) {
+        let Some(n) = self.next.take() else { self.player.stop(); self.over = true; return };
+        let id = n.state.current_id.clone();
+        self.history = queue::push_history(&self.history, self.state.current_id.as_deref(), 200);
+        if let Some(s) = n.source { self.source = s; }
+        self.state = n.state;
+        if let Some(id) = id { self.begin(&id); }
+    }
+    pub fn back(&mut self) {
+        if !self.over && self.player.heard().pos > 3.0 { return self.player.seek(0.0); }
+        let kind = self.source.kind.clone();
+        match queue::back(&self.state, &self.history, &self.rules, Some(&kind)) { Some((s, h)) => { (self.state, self.history) = (s, h); if let Some(id) = self.state.current_id.clone() { self.begin(&id); } } None => if self.over { self.toggle(); } else { self.player.seek(0.0); } }
+    }
+    pub fn seek(&mut self, at: f64) { if !self.over { self.player.seek(at.max(0.0)); } }
+    pub fn volume(&mut self, v: f32) { self.set.volume = v; self.player.volume(loud(v)); }
+    pub fn bands(&mut self, b: Bands) { self.set.bands = b; self.player.bands(b); }
+    pub fn crossfade(&mut self, s: f64) { self.set.crossfade = s; self.prepare(); }
+
+    // ---- the queue
+    fn part(&mut self, p: Part) -> &mut Vec<String> { match p { Part::User => &mut self.state.user, Part::List => &mut self.state.active } }
+    pub fn shift(&mut self, from: (Part, usize), to: (Part, usize)) {
+        if from.1 >= self.part(from.0).len() { return; }
+        let id = self.part(from.0).remove(from.1);
+        let at = if from.0 == to.0 && to.1 > from.1 { to.1 - 1 } else { to.1 };
+        let list = self.part(to.0);
+        let at = at.min(list.len());
+        list.insert(at, id);
+        self.prepare();
+    }
+    pub fn drop_from_queue(&mut self, p: Part, i: usize) { if i < self.part(p).len() { self.part(p).remove(i); self.prepare(); } }
+    pub fn jump(&mut self, p: Part, i: usize) {
+        if i >= self.part(p).len() { return; }
+        let id = self.part(p)[i].clone();
+        self.history = queue::push_history(&self.history, self.state.current_id.as_deref(), 200);
+        // a song you queued is taken out alone; one further down its list leaves the ones before it behind
+        match p { Part::User => { self.state.user.remove(i); } Part::List => { self.state.active.drain(..=i); } }
+        self.state.current_id = Some(id.clone());
+        self.begin(&id);
+    }
+    pub fn mix_rest(&mut self) { let mut rolls: Vec<f64> = (0..self.state.active.len()).map(|_| self.chance()).collect(); self.state.active = queue::shuffle(&self.state.active, &self.rules, || rolls.pop().unwrap_or(0.0)); self.prepare(); }
+
+    // ---- lists
+    /// The albums to show, best answer of the core for these words, and the songs that match (none without words).
+    pub fn shown(&self, words: &str) -> (Vec<String>, Vec<String>) {
+        let lib = &self.lib;
+        let (albums, songs) = if words.trim().is_empty() { (lib.albums.iter().filter(|a| !a.hidden()).collect(), Vec::new()) } else {
+            let f = filters::search(lib, words, &[]);
+            (f.albums.unwrap_or_default().iter().filter_map(|i| lib.album(i)).filter(|a| !a.hidden()).collect::<Vec<_>>(), f.tracks.unwrap_or_default().into_iter().take(40).collect())
+        };
+        let ids = |v: Vec<&turbomusic_core::library::Album>| v.iter().map(|a| a.id.clone()).collect();
+        (sort::albums(lib, albums.clone(), &self.set.sort, self.set.down).map(ids).unwrap_or_else(|| ids(albums)), songs)
+    }
+}
+impl Settings { fn read_defaults() -> Settings { Settings { volume: 0.8, crossfade: 0.0, bands: [0.0; 10], sort: "released".into(), down: true, zoom: 1.0, palette: "purple".into(), server: None } } }
+/// a slider's middle sounds half as loud
+fn loud(v: f32) -> f32 { v * v }
+
+/// "2026-03-01" as people read it: 1 Mar 2026. A year or a month alone stays that.
+pub fn day(s: &str) -> String {
+    const M: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let mut p = s.get(..10).unwrap_or(s).split(['-', '/']);
+    let (y, m, d) = (p.next().unwrap_or(""), p.next().and_then(|m| m.parse::<usize>().ok()).and_then(|m| M.get(m.wrapping_sub(1))), p.next().and_then(|d| d.parse::<u32>().ok()));
+    match (m, d) { (Some(m), Some(d)) => format!("{d} {m} {y}"), (Some(m), None) => format!("{m} {y}"), _ => y.into() }
+}
+pub fn clock(s: f64) -> String { let s = s.max(0.0) as u64; if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) } }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn app() -> App { App::new(&egui::Context::default(), false) }
+    fn wait(a: &mut App, s: f64, ok: impl Fn(&App, &Heard) -> bool) -> Heard {
+        let t = std::time::Instant::now();
+        loop { let h = a.tick(t.elapsed().as_secs_f64()); if ok(a, &h) { return h; } assert!(t.elapsed().as_secs_f64() < s, "waited too long: {h:?}"); std::thread::sleep(Duration::from_millis(10)); }
+    }
+    #[test] fn dates_and_times() { assert_eq!(day("2026-03-01"), "1 Mar 2026"); assert_eq!(day("2026"), "2026"); assert_eq!(clock(75.4), "1:15"); assert_eq!(clock(3725.0), "1:02:05"); }
+    #[test] fn songs_follow_each_other() {
+        let mut a = app();
+        a.play_album("album-0", Some("demo-0-4"), false);
+        wait(&mut a, 5.0, |a, h| h.key != 0 && a.state.current_id.as_deref() == Some("demo-0-4"));
+        a.seek(11.0);
+        wait(&mut a, 6.0, |a, h| a.state.current_id.as_deref() == Some("demo-0-5") && h.pos > 0.1);
+        a.back(); // less than 3 s in: the song before
+        wait(&mut a, 5.0, |a, h| a.state.current_id.as_deref() == Some("demo-0-4") && h.key == a.playing);
+        a.skip();
+        wait(&mut a, 5.0, |a, h| a.state.current_id.as_deref() == Some("demo-0-5") && h.key == a.playing);
+        a.seek(11.5);
+        wait(&mut a, 6.0, |a, _| a.over);
+        a.toggle();
+        wait(&mut a, 5.0, |a, h| !a.over && h.key == a.playing);
+    }
+    #[test] fn the_queue() {
+        let mut a = app();
+        a.play_album("album-2", None, false);
+        a.play_next(&["demo-3-0".into()]);
+        a.play_last(&["demo-4-0".into()]);
+        assert_eq!(a.state.user, ["demo-3-0"]);
+        a.shift((Part::List, 0), (Part::List, 3));
+        assert_eq!(a.state.active, ["demo-2-2", "demo-2-3", "demo-2-1", "demo-2-4"]);
+        a.shift((Part::List, 2), (Part::User, 0));
+        assert_eq!(a.state.user, ["demo-2-1", "demo-3-0"]);
+        a.jump(Part::List, 1);
+        assert_eq!((a.state.current_id.as_deref(), a.state.active.len()), (Some("demo-2-3"), 1));
+        a.play_album("album-5", None, true);
+        assert_eq!(a.state.user, ["demo-2-1", "demo-3-0"]);
+        assert_eq!(a.state.active.len(), 3);
+    }
+    #[test] fn search_and_order() {
+        let a = app();
+        let (all, songs) = a.shown("");
+        assert_eq!((all.len(), songs.len(), all[0].as_str()), (14, 0, "album-0"));
+        let (some, songs) = a.shown("harb");
+        assert_eq!((some, songs.len()), (vec!["album-2".to_string()], 5));
+    }
+}
