@@ -38,7 +38,7 @@ draws without a window. `--times` prints how long the start took. A push to `cla
 | Memory, album list open (PSS) | 239 MB, 1 process | 554 MB, 6 processes |
 | Memory after scrolling | 260 MB | 732 MB |
 | Memory while a song plays | 277 MB | not measured |
-| Program size | 32 MB | 111 MB as a .deb |
+| The .deb | 10 MB | 111 MB |
 
 The trial does far less than the real app, so part of the gap will close as it grows. Software drawing also adds memory a graphics card would not. Processor use is not compared: software drawing makes that meaningless.
 The trial draws nothing while idle, and 4 pictures a second while a song plays.
