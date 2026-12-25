@@ -22,6 +22,9 @@ pub const PLAY_NEXT: &str = "M16 12H3|M16 18H3|M10 6H3|M21 18V8a2 2 0 0 0-2-2h-5
 pub const PLAY_LAST: &str = "M16 12H3|M16 6H3|M10 18H3|M21 6v10a2 2 0 0 1-2 2h-5|m16 16-2 2 2 2";
 pub const PLUG: &str = "M12 22v-5|M9 8V2|M15 8V2|M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z";
 pub const REMOVE: &str = "M3 6h18|M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6|M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2|M10 11V17|M14 11V17";
+pub const SONGS: &str = "M9 18V5l12-2v13|M9 18a3 3 0 1 1-6 0a3 3 0 1 1 6 0z|M21 16a3 3 0 1 1-6 0a3 3 0 1 1 6 0z";
+pub const LYRICS: &str = "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z|M8 12a2 2 0 0 0 2-2V8H8|M14 12a2 2 0 0 0 2-2V8h-2";
+pub const LIST: &str = "M3 12h.01|M3 18h.01|M3 6h.01|M8 12h13|M8 18h13|M8 6h13";
 pub const DISC: &str = "M22 12a10 10 0 1 1-20 0a10 10 0 1 1 20 0z|M14 12a2 2 0 1 1-4 0a2 2 0 1 1 4 0z";
 
 struct Reader<'a> { b: &'a [u8], i: usize }
@@ -119,7 +122,7 @@ pub fn draw(p: &Painter, icon: &str, rect: Rect, ink: Color32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: [&str; 21] = [PLAY, PAUSE, NEXT, BACK, VOLUME, MUTED, QUEUE, SOUND, SEARCH, CLOSE, LEFT, SHUFFLE, MORE, SORT, CHECK, GRIP, PLAY_NEXT, PLAY_LAST, PLUG, REMOVE, DISC];
+    const ALL: [&str; 24] = [SONGS, LYRICS, LIST, PLAY, PAUSE, NEXT, BACK, VOLUME, MUTED, QUEUE, SOUND, SEARCH, CLOSE, LEFT, SHUFFLE, MORE, SORT, CHECK, GRIP, PLAY_NEXT, PLAY_LAST, PLUG, REMOVE, DISC];
     /// how far the drawn lines reach outside the icon's box, in points, at the worst of many places
     fn outside(icon: &str, side: f32) -> f32 {
         let ctx = egui::Context::default();

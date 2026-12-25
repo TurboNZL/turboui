@@ -25,6 +25,7 @@ ureq = "3"
 rusqlite = { version = "0.32", features = ["bundled"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 base64 = "0.22"
+zbus = { version = "5.15", default-features = false, features = ["async-io", "blocking-api"] }
 souvlaki = { version = "0.9", default-features = false, features = ["use_zbus"] }
 
 [profile.release]

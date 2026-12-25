@@ -2,12 +2,12 @@
 //!
 //!     turbomusic-egui-trial --shot out.png --size 907x573 --scale 1.5 --steps "wait 2; right 200,300; wait 1"
 //!
-//! Steps: wait S, sleep S (real time, for sound), move X,Y, click X,Y, right X,Y, down X,Y, up X,Y, wheel NOTCHES (down is below 0), roll NOTCHES (one every 0.1 s of real time; says how many covers came late), type TEXT, key [mod+]NAME, png FILE, tree FILE, say.
+//! Steps: wait S, sleep S (real time, for sound), move X,Y, click X,Y, right X,Y, down X,Y, up X,Y, still, contrast (as if the desktop asked for less movement or more contrast), wheel NOTCHES (down is below 0), roll NOTCHES (one every 0.1 s of real time; says how many covers came late), watch S (as the window does it: draws when the app asks to, in real time, and says how often and how long it took), type TEXT, key [mod+]NAME, png FILE, tree FILE, say.
 
 use crate::{app::App, glass::Painter, gpu, ui::View};
 use egui::{Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, RawInput, pos2, vec2};
 
-pub struct Shot { ctx: egui::Context, app: App, view: View, paint: Painter, tex: wgpu::Texture, size: [u32; 2], scale: f32, time: f64, events: Vec<Event>, at: Pos2, mods: Modifiers, tree: Option<egui::accesskit::TreeUpdate>, pub frames: u32 }
+pub struct Shot { ctx: egui::Context, app: App, view: View, paint: Painter, tex: wgpu::Texture, size: [u32; 2], scale: f32, time: f64, events: Vec<Event>, at: Pos2, mods: Modifiers, tree: Option<egui::accesskit::TreeUpdate>, thought: f64, began: std::time::Instant }
 
 impl Shot {
     pub fn new(size: [f32; 2], scale: f32, palette: Option<String>, keep: bool) -> Shot {
@@ -20,11 +20,12 @@ impl Shot {
         let mut app = App::new(&ctx, keep);
         if let Some(p) = palette { app.set.palette = p; }
         let view = View::new(&ctx, &app);
-        Shot { ctx, app, view, paint: Painter::new(device, queue, format), tex, size: px, scale, time: 0.0, events: Vec::new(), at: pos2(-10.0, -10.0), mods: Modifiers::NONE, tree: None, frames: 0 }
+        Shot { ctx, app, view, paint: Painter::new(device, queue, format), tex, size: px, scale, time: 0.0, events: Vec::new(), at: pos2(-10.0, -10.0), mods: Modifiers::NONE, tree: None, thought: 0.0, began: std::time::Instant::now() }
     }
-    /// Draws one picture and says whether the app wants another at once.
-    pub fn frame(&mut self) -> bool {
+    /// Draws one picture and says after how many seconds the app wants another.
+    pub fn frame(&mut self) -> f64 {
         self.time += 1.0 / 60.0;
+        let t = std::time::Instant::now();
         let mut input = RawInput { time: Some(self.time), predicted_dt: 1.0 / 60.0, screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(self.size[0] as f32, self.size[1] as f32) / self.scale)), events: std::mem::take(&mut self.events), focused: true, max_texture_side: Some(8192), ..Default::default() };
         input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(self.scale);
         self.view.wheel.take(&mut input.events, self.ctx.zoom_factor());
@@ -32,9 +33,9 @@ impl Shot {
         let (view, app) = (&mut self.view, &mut self.app);
         let out = self.ctx.run_ui(input, |ui| glass = view.draw(ui, app));
         if let Some(t) = out.platform_output.accesskit_update { self.tree = Some(t); }
-        let more = out.viewport_output.values().any(|v| v.repaint_delay.is_zero());
+        let more = out.viewport_output.values().map(|v| v.repaint_delay.as_secs_f64()).fold(f64::MAX, f64::min);
+        self.thought = t.elapsed().as_secs_f64();
         self.paint.paint(&self.tex.create_view(&Default::default()), self.size, &self.ctx, out.shapes, &out.textures_delta, self.view.palette(), &glass);
-        self.frames += 1;
         more
     }
     pub fn run(&mut self, s: f64) { for _ in 0..(s * 60.0).round().max(1.0) as usize { self.frame(); } }
@@ -65,6 +66,8 @@ impl Shot {
             "" => {}
             "wait" => self.run(n()),
             "sleep" => { let t = std::time::Instant::now(); while t.elapsed().as_secs_f64() < n() { self.frame(); std::thread::sleep(std::time::Duration::from_millis(16)); } }
+            "still" => crate::calm::STILL.store(true, std::sync::atomic::Ordering::Relaxed),
+            "contrast" => crate::calm::CONTRAST.store(true, std::sync::atomic::Ordering::Relaxed),
             "move" => { let (a, b) = (self.at, p()); for i in 1..=12 { self.go(a + (b - a) * i as f32 / 12.0); } }
             "click" | "right" => { let to = p(); self.go(to); let b = if word == "click" { PointerButton::Primary } else { PointerButton::Secondary }; self.button(b, true); self.frame(); self.button(b, false); }
             "down" => { let to = p(); self.go(to); self.button(PointerButton::Primary, true); }
@@ -83,6 +86,27 @@ impl Shot {
                 }
                 times.sort_by(f64::total_cmp);
                 println!("{many} notches: {pictures} pictures, {late} with a cover missing, at most {most} at once; a picture took {:.1} ms, the slowest {:.1} ms", times[times.len() / 2], times[times.len() - 1]);
+            }
+            "watch" => {
+                let (t0, long) = (std::time::Instant::now(), n());
+                let (mut all, mut thought) = (Vec::new(), 0.0);
+                let mut next = 0.0;
+                while t0.elapsed().as_secs_f64() < long {
+                    let now = t0.elapsed().as_secs_f64();
+                    if now < next { std::thread::sleep(std::time::Duration::from_secs_f64((next - now).min(long - now))); continue; }
+                    // the clock of the app goes with the real one
+                    let start = std::time::Instant::now();
+                    self.time = self.time.max(self.began.elapsed().as_secs_f64());
+                    let wait = self.frame();
+                    // done only when the graphics card is
+                    let _ = self.paint.device.poll(wgpu::PollType::wait_indefinitely());
+                    all.push(start.elapsed().as_secs_f64() * 1000.0);
+                    thought += self.thought * 1000.0;
+                    next = now + wait.max(1.0 / 60.0);
+                }
+                all.sort_by(f64::total_cmp);
+                let n = all.len().max(1);
+                println!("{:.1} pictures a second; one took {:.1} ms, the slowest {:.1} ms, of which {:.1} ms on average is the app itself", n as f64 / long, all.get(n / 2).unwrap_or(&0.0), all.last().unwrap_or(&0.0), thought / n as f64);
             }
             "type" => { self.events.push(Event::Text(rest.into())); self.frame(); }
             "key" => {

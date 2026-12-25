@@ -4,6 +4,7 @@ use crate::covers::Covers;
 use crate::eq::Bands;
 use crate::net::{Client, Server};
 use crate::player::{Fade, Heard, Player, Song};
+use crate::lyrics::{self, Book, Words};
 use crate::store::Store;
 use crate::{demo, times};
 use serde_json::{Value, json};
@@ -36,7 +37,7 @@ fn save(file: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 #[derive(Clone, PartialEq)]
-pub struct Settings { pub volume: f32, pub crossfade: f64, pub bands: Bands, pub sort: String, pub down: bool, pub zoom: f32, pub palette: String, pub server: Option<Server> }
+pub struct Settings { pub volume: f32, pub crossfade: f64, pub bands: Bands, pub sort: String, pub down: bool, /** the same for the page of songs */ pub song_sort: String, pub song_down: bool, /** "desktop", "full" or "less" */ pub motion: String, pub zoom: f32, pub palette: String, pub server: Option<Server> }
 impl Settings {
     fn file() -> PathBuf { folder("XDG_CONFIG_HOME", ".config").join("settings.json") }
     fn read() -> Settings {
@@ -44,10 +45,10 @@ impl Settings {
         let n = |k: &str, or: f64, lo: f64, hi: f64| v[k].as_f64().unwrap_or(or).clamp(lo, hi);
         let mut bands = [0.0; 10];
         for (i, b) in bands.iter_mut().enumerate() { *b = v["bands"][i].as_f64().unwrap_or(0.0).clamp(-12.0, 12.0) as f32; }
-        Settings { volume: n("volume", 0.8, 0.0, 1.0) as f32, crossfade: n("crossfade", 0.0, 0.0, 12.0), bands, sort: v["sort"].as_str().unwrap_or("released").into(), down: v["down"].as_bool().unwrap_or(true), zoom: n("zoom", 1.0, 0.5, 2.5) as f32, palette: v["palette"].as_str().unwrap_or("purple").into(), server: Server::read(&v["server"]) }
+        Settings { volume: n("volume", 0.8, 0.0, 1.0) as f32, crossfade: n("crossfade", 0.0, 0.0, 12.0), bands, sort: v["sort"].as_str().unwrap_or("released").into(), down: v["down"].as_bool().unwrap_or(true), song_sort: v["songSort"].as_str().unwrap_or("rating").into(), song_down: v["songDown"].as_bool().unwrap_or(true), motion: v["motion"].as_str().unwrap_or("desktop").into(), zoom: n("zoom", 1.0, 0.5, 2.5) as f32, palette: v["palette"].as_str().unwrap_or("purple").into(), server: Server::read(&v["server"]) }
     }
     fn write(&self) {
-        let v = json!({ "volume": self.volume, "crossfade": self.crossfade, "bands": self.bands, "sort": self.sort, "down": self.down, "zoom": self.zoom, "palette": self.palette, "server": self.server.as_ref().map(Server::json) });
+        let v = json!({ "volume": self.volume, "crossfade": self.crossfade, "bands": self.bands, "sort": self.sort, "down": self.down, "songSort": self.song_sort, "songDown": self.song_down, "motion": self.motion, "zoom": self.zoom, "palette": self.palette, "server": self.server.as_ref().map(Server::json) });
         if let Err(e) = save(&Settings::file(), v.to_string().as_bytes()) { eprintln!("settings: {e}"); }
     }
 }
@@ -163,7 +164,7 @@ pub struct App {
     pub player: Player, playing: u64, next: Option<Next>, keys: u64, began: bool, pub over: bool,
     pub covers: Covers, client: Option<Client>,
     live: Arc<AtomicU64>, tx: Sender<News>, rx: Receiver<News>, wake: Wake,
-    dice: u64,
+    book: Book, dice: u64,
     /// goes up whenever the library changes
     pub version: u64,
 }
@@ -180,7 +181,7 @@ impl App {
         player.bands(set.bands);
         let covers = Covers::new(ctx, folder("XDG_CACHE_HOME", ".cache").join("covers"));
         let dice = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64) | 1;
-        let mut me = App { lib: Arc::new(Library::build(Tables::default())), rules: Vec::new(), ready: false, status: String::new(), reading: false, notice: None, saved: set.clone(), set, dirty_since: None, keep, state: State::default(), source: Source { kind: "album".into(), id: None }, history: Vec::new(), player, playing: 0, next: None, keys: 0, began: false, over: true, covers, client: None, live: Arc::new(AtomicU64::new(0)), tx, rx, wake, dice, version: 0 };
+        let mut me = App { lib: Arc::new(Library::build(Tables::default())), rules: Vec::new(), ready: false, status: String::new(), reading: false, notice: None, saved: set.clone(), set, dirty_since: None, keep, state: State::default(), source: Source { kind: "album".into(), id: None }, history: Vec::new(), player, playing: 0, next: None, keys: 0, began: false, over: true, covers, client: None, live: Arc::new(AtomicU64::new(0)), tx, rx, book: Book::new(wake.clone()), wake, dice, version: 0 };
         me.connect(me.set.server.clone());
         me
     }
@@ -192,6 +193,7 @@ impl App {
         (self.state, self.history, self.next, self.playing, self.over) = (State::default(), Vec::new(), None, 0, true);
         self.client = server.clone().map(Client::new);
         self.covers.client(self.client.clone());
+        self.book.clear();
         (self.status, self.reading) = (String::new(), false);
         if me > 1 { times::again(); }
         self.ready = false;
@@ -293,6 +295,16 @@ impl App {
 
     pub fn title(&self) -> String { self.current().map_or(String::new(), |t| t.title.clone()) }
     pub fn current(&self) -> Option<&turbomusic_core::library::Track> { self.lib.track(self.state.current_id.as_deref()?) }
+    /// The words of the song that plays, asked for when they are not here. None: on their way.
+    pub fn words(&mut self, now: f64, h: &Heard) -> Option<Arc<Words>> {
+        let lib = self.lib.clone();
+        let t = lib.track(self.state.current_id.as_deref()?)?;
+        if self.client.is_none() { let w = demo::words(&t.id); if self.book.get(&t.id, now, || None).is_none() { self.book.put(&t.id, w, now); } }
+        let client = self.client.clone();
+        // the length helps to find the right recording: it is known a moment after the song starts
+        let known = self.over || h.length > 0.0 && h.key == self.playing;
+        self.book.get(&t.id, now, || known.then_some(client).flatten().map(|c| (c, lyrics::Song { id: t.id.clone(), artist: t.leads.first().map_or(t.artist_name.clone(), |l| l.name.clone()), title: t.title.clone(), album: t.album_title.clone(), seconds: if self.over { 0.0 } else { h.length } })))
+    }
     pub fn playing(&self) -> bool { !self.over && !self.player.paused() }
 
     // ---- what the buttons do
@@ -359,6 +371,12 @@ impl App {
 
     // ---- lists
     /// The albums to show, best answer of the core for these words, and the songs that match (none without words).
+    pub fn songs(&self, words: &str) -> Vec<String> {
+        let lib = &self.lib;
+        let some: Vec<_> = if words.trim().is_empty() { lib.tracks().collect() } else { filters::search(lib, words, &[]).tracks.unwrap_or_default().iter().filter_map(|i| lib.track(i)).collect() };
+        let ids = |v: Vec<&turbomusic_core::library::Track>| v.iter().map(|t| t.id.clone()).collect();
+        sort::tracks(lib, some.clone(), &self.set.song_sort, self.set.song_down, &|_| 0.0).map(ids).unwrap_or_else(|| ids(some))
+    }
     pub fn shown(&self, words: &str) -> (Vec<String>, Vec<String>) {
         let lib = &self.lib;
         let (albums, songs) = if words.trim().is_empty() { (lib.albums.iter().filter(|a| !a.hidden()).collect(), Vec::new()) } else {
@@ -369,7 +387,7 @@ impl App {
         (sort::albums(lib, albums.clone(), &self.set.sort, self.set.down).map(ids).unwrap_or_else(|| ids(albums)), songs)
     }
 }
-impl Settings { fn read_defaults() -> Settings { Settings { volume: 0.8, crossfade: 0.0, bands: [0.0; 10], sort: "released".into(), down: true, zoom: 1.0, palette: "purple".into(), server: None } } }
+impl Settings { fn read_defaults() -> Settings { Settings { volume: 0.8, crossfade: 0.0, bands: [0.0; 10], sort: "released".into(), down: true, song_sort: "rating".into(), song_down: true, motion: "desktop".into(), zoom: 1.0, palette: "purple".into(), server: None } } }
 /// a slider's middle sounds half as loud
 fn loud(v: f32) -> f32 { v * v }
 
@@ -428,5 +446,6 @@ mod tests {
         assert_eq!((all.len(), songs.len(), all[0].as_str()), (14, 0, "album-0"));
         let (some, songs) = a.shown("harb");
         assert_eq!((some, songs.len()), (vec!["album-2".to_string()], 5));
+        assert_eq!((a.songs("").len(), a.songs("glasshouse").len()), (51, 3));
     }
 }

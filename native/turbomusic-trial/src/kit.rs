@@ -1,6 +1,7 @@
 //! The kit's look, for egui: the same data the Compose kit reads (assets/kit, unchanged), and its parts (glass, cards, buttons, the liquid slider) drawn with egui.
 
 use crate::icons;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use egui::epaint::text::VariationCoords;
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Align2, Color32, Context, CornerRadius, FontFamily, FontId, Id, Mesh, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2, WidgetInfo, Role, pos2, vec2};
@@ -98,19 +99,27 @@ pub fn lines(p: &Painter, at: Pos2, s: &str, size: f32, weight: f32, ink: Color3
 
 // ---- motion
 
-#[derive(Clone, Copy)]
+/// Less movement: everything is where it is going at once.
+pub static CALM: AtomicBool = AtomicBool::new(false);
+pub fn calm() -> bool { CALM.load(Relaxed) }
+#[derive(Clone, Copy, Default, Debug)]
 pub struct Spring { pub x: f32, pub v: f32 }
+impl Spring {
+    pub fn at(x: f32) -> Spring { Spring { x, v: 0.0 } }
+    /// One picture on. False: it rests. `near`: how close counts as there.
+    pub fn step(&mut self, to: f32, (z, k): (f32, f32), dt: f32, near: f32) -> bool {
+        if calm() || ((self.x - to).abs() < near && self.v.abs() < near * 20.0) { *self = Spring::at(to); return false; }
+        let n = (dt / 0.002).ceil().max(1.0);
+        for _ in 0..n as usize { let a = -k * (self.x - to) - 2.0 * z * k.sqrt() * self.v; self.v += a * dt / n; self.x += self.v * dt / n; }
+        true
+    }
+}
 pub fn dt(ctx: &Context) -> f32 { ctx.input(|i| i.stable_dt).min(1.0 / 30.0) }
 /// Compose's `spring(dampingRatio, stiffness)`, remembered under `id`; asks for more pictures until it rests.
 pub fn spring(ctx: &Context, id: Id, to: f32, (z, k): (f32, f32)) -> Spring {
     let dt = dt(ctx);
     let mut s = ctx.data_mut(|d| *d.get_temp_mut_or(id, Spring { x: to, v: 0.0 }));
-    if (s.x - to).abs() < 0.0005 && s.v.abs() < 0.01 { s = Spring { x: to, v: 0.0 }; }
-    else {
-        let n = (dt / 0.002).ceil().max(1.0);
-        for _ in 0..n as usize { let a = -k * (s.x - to) - 2.0 * z * k.sqrt() * s.v; s.v += a * dt / n; s.x += s.v * dt / n; }
-        ctx.request_repaint();
-    }
+    if s.step(to, (z, k), dt, 0.0005) { ctx.request_repaint(); }
     ctx.data_mut(|d| d.insert_temp(id, s));
     s
 }
@@ -119,6 +128,7 @@ pub fn ease(ctx: &Context, id: Id, on: bool, into: f32, back: f32) -> f32 {
     let dt = dt(ctx);
     let mut x: f32 = ctx.data_mut(|d| *d.get_temp_mut_or(id, if on { 1.0 } else { 0.0 }));
     let to = if on { 1.0 } else { 0.0 };
+    if calm() { x = to; }
     if x != to { x = if on { (x + dt / into).min(1.0) } else { (x - dt / back).max(0.0) }; ctx.request_repaint(); }
     ctx.data_mut(|d| d.insert_temp(id, x));
     x
@@ -259,25 +269,37 @@ pub fn button(ui: &Ui, k: &Kit, at: Pos2, label: &str, icon: Option<&str>, stron
 
 /// A pane of real glass: drawn by glass.rs between the page and what egui draws on top. In points.
 #[derive(Clone, Copy, Debug)]
-pub struct Pane { pub rect: Rect, pub round: f32, pub fill: Color32, pub alpha: f32, pub thick: bool }
+pub struct Pane { pub rect: Rect, pub round: f32, pub fill: Color32, pub alpha: f32, pub thick: bool, /** how deep its edge bends what is behind it, and how much */ pub bend: [f32; 2], pub rim: f32, /** a light under a press: where (x) and how strong */ pub lit: [f32; 2] }
+/// The dock's lens. `row`: the dock's own glass as it is seen through it.
+#[derive(Clone, Copy, Debug)]
+pub struct Lens { pub rect: Rect, pub press: f32, pub alpha: f32, pub row: Pane }
+/// One soft patch of colour; its place and its size as a part of the window.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Patch { pub at: [f32; 2], pub spread: f32, pub weight: f32, pub ink: [f32; 3] }
+/// One line of a song's words: `blur` 0 to 2, `strong` and `white` 0 to 1.
+#[derive(Clone, Copy, Debug)]
+pub struct Verse { pub rect: Rect, pub blur: f32, pub strong: f32, pub white: f32 }
+/// The full-screen player's background and words. `key` changes when the words have to be drawn again; `size`: of their letters; `fade`: gone, whole, whole, gone, from the top down.
+#[derive(Clone, Debug, Default)]
+pub struct Full { pub veil: f32, pub patches: [Patch; 6], pub lines: Vec<Verse>, pub fade: [f32; 4], pub size: f32, pub key: u64 }
 /// The slider's thumb while it is held.
 #[derive(Clone, Copy, Debug)]
 pub struct Drop { pub rect: Rect, pub press: f32 }
 /// What the painter of the glass has to know about this picture.
-#[derive(Default)]
-pub struct Glass { pub panes: Vec<Pane>, pub drop: Option<Drop>, pub goo: Option<GooShape> }
+pub struct Glass { pub panes: Vec<Pane>, pub drop: Option<Drop>, pub goo: Option<GooShape>, pub lens: Option<Lens>, pub full: Option<Full>, /** how much of what is added now is seen */ pub dim: f32 }
+impl Default for Glass { fn default() -> Glass { Glass { panes: Vec::new(), drop: None, goo: None, lens: None, full: None, dim: 1.0 } } }
 #[derive(Clone, Copy, Debug)]
 pub struct GooShape { pub body: crate::goo::Blob, pub menu: crate::goo::Blob, pub neck: [f32; 3], pub fill: Color32 }
 impl Glass {
-    pub fn bar(&mut self, k: &Kit, rect: Rect, round: f32) { self.panes.push(Pane { rect, round, fill: see(k.p.surface, 0.40), alpha: 1.0, thick: false }); }
-    pub fn sheet(&mut self, k: &Kit, rect: Rect, round: f32, alpha: f32) { self.panes.push(Pane { rect, round, fill: see(k.p.surface, 0.60), alpha, thick: true }); }
+    pub fn bar(&mut self, k: &Kit, rect: Rect, round: f32) { self.panes.push(Pane { rect, round, fill: see(k.p.surface, 0.40), alpha: self.dim, thick: false, bend: [24.0, 32.0], rim: 1.0, lit: [0.0; 2] }); }
+    pub fn sheet(&mut self, k: &Kit, rect: Rect, round: f32, alpha: f32) { self.panes.push(Pane { rect, round, fill: see(k.p.surface, 0.60), alpha: alpha * self.dim, thick: true, bend: [24.0, 32.0], rim: 1.0, lit: [0.0; 2] }); }
 }
 
 /// what moved: the value now, and whether it was let go
 pub struct Slid { pub value: f32, pub done: bool }
-/// The kit's liquid slider: a capsule that turns into a lens while it is held. A press anywhere on it takes the thumb along. `says`: the value in words.
+/// What a slider hears: pointer, arrows and screen reader. Also whether the pointer holds it.
 #[allow(clippy::too_many_arguments)]
-pub fn slider(ui: &Ui, k: &Kit, glass: &mut Glass, r: Rect, id: Id, value: f32, label: &str, says: &dyn Fn(f32) -> String, notch: f32, upright: bool) -> Option<Slid> {
+fn slide(ui: &Ui, r: Rect, id: Id, value: f32, label: &str, says: &dyn Fn(f32) -> String, notch: f32, upright: bool) -> (Response, bool, Option<Slid>) {
     let long = if upright { r.height() } else { r.width() };
     let q = ui.interact(r, id, Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
     let enabled = ui.is_enabled();
@@ -294,6 +316,29 @@ pub fn slider(ui: &Ui, k: &Kit, glass: &mut Glass, r: Rect, id: Id, value: f32, 
         let by = ui.input(|i| { let n = |k| i.num_presses(k) as f32; n(ArrowRight) + n(ArrowUp) - n(ArrowLeft) - n(ArrowDown) + (i.num_accesskit_action_requests(id, egui::accesskit::Action::Increment) as f32 - i.num_accesskit_action_requests(id, egui::accesskit::Action::Decrement) as f32) });
         if by != 0.0 { out = Some(Slid { value: (value + by * notch).clamp(0.0, 1.0), done: true }); }
     }
+    (q, held, out)
+}
+/// A thin line without a thumb, for the full-screen player: it thickens a little under the pointer.
+#[allow(clippy::too_many_arguments)]
+pub fn thin(ui: &Ui, k: &Kit, r: Rect, id: Id, value: f32, label: &str, says: &dyn Fn(f32) -> String, notch: f32) -> Option<Slid> {
+    let (q, held, out) = slide(ui, r, id, value, label, says, notch, false);
+    let x = out.as_ref().map_or(value, |s| s.value).clamp(0.0, 1.0);
+    let more = spring(ui.ctx(), id.with("thick"), if held || q.hovered() { 1.0 } else { 0.0 }, (0.7, 500.0)).x;
+    let high = 5.0 + 4.0 * more;
+    let all = Rect::from_center_size(r.center(), vec2(r.width(), high));
+    let p = ui.painter();
+    let round = CornerRadius::same((high / 2.0).round() as u8);
+    p.rect_filled(all, round, see(k.p.fg, 0.28));
+    // cut off straight at the end, as the line it is
+    p.with_clip_rect(Rect::from_min_max(all.min, pos2(all.left() + all.width() * x, all.bottom())).intersect(ui.clip_rect())).rect_filled(all, round, see(k.p.fg, 0.92));
+    ring(ui, k, &q, all, high / 2.0);
+    out
+}
+/// The kit's liquid slider: a capsule that turns into a lens while it is held. A press anywhere on it takes the thumb along. `says`: the value in words.
+#[allow(clippy::too_many_arguments)]
+pub fn slider(ui: &Ui, k: &Kit, glass: &mut Glass, r: Rect, id: Id, value: f32, label: &str, says: &dyn Fn(f32) -> String, notch: f32, upright: bool) -> Option<Slid> {
+    let long = if upright { r.height() } else { r.width() };
+    let (q, held, out) = slide(ui, r, id, value, label, says, notch, upright);
     let shown = out.as_ref().map_or(value, |s| s.value);
     let ctx = ui.ctx();
     // the small steps of a song that plays are taken at once: moving softly between them would redraw all the time

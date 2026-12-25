@@ -53,6 +53,25 @@ pub fn records() -> Vec<Value> {
     out
 }
 
+/// Words made up for the demo: timed, untimed, a piece without singing, and songs nobody has the words of.
+pub fn words(id: &str) -> crate::lyrics::Words {
+    use crate::lyrics::{Words, read};
+    const TIMED: [(&str, &str); 9] = [
+        ("demo-0-0", "[00:00.40]This one is an MP3\n[00:03.20]It came through a very small door\n[00:06.40]And left the quiet parts behind\n[00:09.40]You will not miss them"),
+        ("demo-0-1", "[00:00.40]M4A, tidy and thin\n[00:03.20]Folded like a map\n[00:06.20]It never folds back the same way\n[00:09.40]But it knows the road"),
+        ("demo-0-2", "[00:00.40]Opus packs light\n[00:03.00]One coat, one song\n[00:06.00]Gone before the kettle\n[00:09.20]Has finished being wrong"),
+        ("demo-0-3", "[00:00.40]Here comes the odd one\n[00:03.20]With the name of a cave\n[00:06.20]Nobody asked it to be free\n[00:09.20]It just behaved that way"),
+        ("demo-0-4", "[00:00.40]Every grain of it\n[00:03.00]Nothing swept away\n[00:06.00]FLAC keeps the whole beach\n[00:09.00]And carries it all day"),
+        ("demo-0-5", "[00:00.40]Plain as a plank\n[00:03.00]Heavy as one too\n[00:06.00]A wave is a wave is a wave\n[00:09.00]And this one is for you"),
+        ("demo-2-0", "[00:06.00]Chain on the winch and the tide at the door\n[00:11.50]We painted her name where the old name was\n[00:17.00]Nobody said what the hurry was for\n[00:22.50]Nobody ever does\n[00:28.00]\n[00:35.00]Down the slipway\n[00:38.50]Slow as a yawn\n[00:42.00]Down the slipway\n[00:45.50]And the engine not on\n[00:51.00]Salt on the rope and a gull on the rail\n[00:56.50]You held the lamp though the morning had come\n[01:02.00]I knew every inch of the way she would sail\n[01:07.50]And you knew none\n[01:13.00]Down the slipway\n[01:16.50]Slow as a yawn"),
+        ("demo-3-1", "[00:05.00]I folded the night into corners\n[00:10.00]And gave it a window or two\n[00:15.00]A stapled on dish for the whispers\n[00:20.00]A string leading back down to you\n[00:26.00]Paper satellites\n[00:29.50]Going round on a breath\n[00:33.00]Paper satellites\n[00:36.50]They have no idea how far there is left to go, and I have not had the heart to tell them\n[00:44.00]\n[00:52.00]You counted the ones that were falling\n[00:57.00]I counted the ones that were lit\n[01:02.00]We both got the same kind of number\n[01:07.00]We never did talk about it\n[01:13.00]Paper satellites\n[01:16.50]Going round on a breath\n[01:20.00]Paper satellites\n[01:24.00]Going round\n[01:28.00]Going round\n[01:32.00]Going round"),
+        ("demo-5-2", "[00:03.00]Last one on and the heater is broken\n[00:08.00]Two seats back there's a man with a cake\n[00:13.00]He says it's for someone who said she'd be woken\n[00:18.00]He says it's her favourite mistake\n[00:24.00]Night bus home\n[00:27.00]All the lights are ours\n[00:30.50]Night bus home\n[00:33.50]Every stop is stars\n[00:38.00]Rain draws the town on the window in biro\n[00:43.00]Somebody's humming the end of a tune\n[00:48.00]The driver knows all of the words, and he won't show\n[00:53.00]That we should be there soon\n[00:59.00]Night bus home\n[01:02.00]All the lights are ours\n[01:05.50]Night bus home\n[01:08.50]Every stop is stars\n[01:14.00]Every stop is stars"),
+    ];
+    const PLAIN: &str = "We grew it from a cutting\nA splinter of July\nAnd stood it in the window\nTo argue with the sky\n\nGlasshouse, glasshouse\nEverything can see\nGlasshouse, glasshouse\nThe weather and me\n\nWe never threw a stone there\nWe never closed the door\nThe tomatoes knew our secrets\nAnd ripened all the more\n\nGlasshouse, glasshouse\nEverything can see\nGlasshouse, glasshouse\nThe weather and me";
+    if let Some(t) = TIMED.iter().find(|t| t.0 == id) { return read(&json!({ "lyrics": { "synced": t.1 } })); }
+    match id { "demo-6-1" => read(&json!({ "lyrics": { "plain": PLAIN } })), "demo-8-0" => Words::Instrumental, _ => Words::Missing }
+}
+
 fn parts(id: &str) -> Option<(usize, usize)> { let (a, s) = id.strip_prefix("demo-")?.split_once('-')?; Some((a.parse().ok()?, s.parse().ok()?)) }
 
 const FORMATS: [&[u8]; 5] = [include_bytes!("../assets/demo-0.mp3"), include_bytes!("../assets/demo-1.m4a"), include_bytes!("../assets/demo-2.opus"), include_bytes!("../assets/demo-3.ogg"), include_bytes!("../assets/demo-4.flac")];

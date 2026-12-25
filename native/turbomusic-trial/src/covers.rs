@@ -1,7 +1,7 @@
 //! Covers: what is on the screen first, then what is about to be. Small ones are kept on disk made small, so the next start only has to read them.
 //! Reading and fetching have threads of their own: a slow server never holds up what is on this computer already.
 
-use crate::{demo, net::Client};
+use crate::{demo, mood::{self, Mood}, net::Client};
 use egui::{ColorImage, Context, TextureHandle, TextureOptions};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -10,8 +10,8 @@ use std::sync::{Arc, Condvar, Mutex};
 type Key = (String, u32);
 /// `list`: what the last picture wanted, most wanted first. `busy`: being made, or made and not taken in yet. `far`: not on this computer.
 #[derive(Default)]
-struct Wishes { list: Vec<Key>, busy: HashSet<Key>, far: HashSet<String>, landed: VecDeque<(Key, Option<ColorImage>)>, client: Option<Client>, asked: u64, over: bool }
-struct Kept { pic: Option<TextureHandle>, used: u64, since: f64 }
+struct Wishes { list: Vec<Key>, busy: HashSet<Key>, far: HashSet<String>, landed: VecDeque<(Key, Option<(ColorImage, Mood)>)>, client: Option<Client>, asked: u64, over: bool }
+struct Kept { pic: Option<(TextureHandle, Mood)>, used: u64, since: f64 }
 
 pub struct Covers { wishes: Arc<(Mutex<Wishes>, Condvar)>, kept: HashMap<Key, Kept>, near: Vec<Key>, ahead: Vec<Key>, turn: u64, dir: PathBuf, /** handed to the graphics card in this picture */ pub taken: u8, /** seen in this picture and not here yet */ pub missing: usize }
 
@@ -82,6 +82,7 @@ impl Covers {
                         Err(()) => { let mut q = w.0.lock().expect("covers"); q.busy.remove(&key); if q.asked == asked { q.far.insert(key.0.clone()); q.list.insert(0, key); } drop(q); w.1.notify_all(); continue; }
                     }
                 };
+                let pic = pic.map(|p| { let m = mood::of(&p.pixels(), p.resolution()); (p, m) });
                 { let mut q = w.0.lock().expect("covers"); if q.asked == asked { if pic.is_some() { q.far.remove(&key.0); } q.landed.push_back((key, pic)); } else { q.busy.remove(&key); } }
                 w.1.notify_all();
                 ctx.request_repaint();
@@ -118,7 +119,7 @@ impl Covers {
             !q.landed.is_empty()
         };
         for (key, pic) in some {
-            let pic = pic.map(|p| { self.taken += 1; ctx.load_texture(&key.0, p, TextureOptions::LINEAR) });
+            let pic = pic.map(|(p, m)| { self.taken += 1; (ctx.load_texture(&key.0, p, TextureOptions::LINEAR), m) });
             self.kept.insert(key, Kept { pic, used: self.turn, since: now });
         }
         if more { ctx.request_repaint(); }
@@ -143,8 +144,10 @@ impl Covers {
         let key = (id.to_owned(), side);
         if !self.has(&key, now) { if !self.near.contains(&key) { self.near.push(key); } return None; }
         let k = &self.kept[&key];
-        k.pic.as_ref().map(|p| (p.id(), (now - k.since) as f32))
+        k.pic.as_ref().map(|p| (p.0.id(), (now - k.since) as f32))
     }
+    /// The colours of a small cover that is here.
+    pub fn mood(&self, id: &str) -> Option<Mood> { self.kept.get(&(id.to_owned(), SMALL))?.pic.as_ref().map(|p| p.1) }
     /// This one is about to be seen: nearest first.
     pub fn soon(&mut self, id: &str, now: f64) { let key = (id.to_owned(), SMALL); if !self.has(&key, now) && !self.near.contains(&key) && !self.ahead.contains(&key) { self.ahead.push(key); } }
     /// The cover as a file, for the desktop's own player panel.

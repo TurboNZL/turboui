@@ -56,6 +56,13 @@ impl Client {
         if html { return Err("a sign-in page answered instead of the server: the code needs the Cloudflare Access service token".into()); }
         serde_json::from_reader(io::BufReader::new(r.body_mut().as_reader())).map_err(|e| format!("the server's answer cannot be read ({e})"))
     }
+    /// The words of a song. The server looks them up and keeps nothing on disk.
+    pub fn lyrics(&self, s: &crate::lyrics::Song) -> Result<Value, String> {
+        let mut path = format!("/api/lyrics?artist={}&title={}", encoded(&s.artist), encoded(&crate::lyrics::asked(&s.title)));
+        if let Some(a) = &s.album { path += &format!("&album={}", encoded(a)); }
+        if s.seconds > 0.0 { path += &format!("&duration={}", s.seconds.round()); }
+        serde_json::from_reader(io::BufReader::new(self.get(&path, None)?.body_mut().as_reader().take(4 << 20))).map_err(|_| "the server's answer cannot be read".into())
+    }
     pub fn file(&self, hash: &str) -> Result<Vec<u8>, String> {
         let mut out = Vec::new();
         self.get(&format!("/api/files/{hash}"), None)?.body_mut().as_reader().take(32 << 20).read_to_end(&mut out).map_err(|e| e.to_string())?;
@@ -63,6 +70,8 @@ impl Client {
     }
     pub fn stream(&self, hash: &str) -> Result<Stream, String> { Stream::open(self.clone(), format!("/api/files/{hash}")) }
 }
+
+fn encoded(s: &str) -> String { s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect() }
 
 /// A song that plays while it downloads. Jumping to a part that is not here yet asks the server for that part at once; the rest is filled in after.
 pub struct Stream { shared: Arc<(Mutex<Bytes>, Condvar)>, at: u64, len: u64 }

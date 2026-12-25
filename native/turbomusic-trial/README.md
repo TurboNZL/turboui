@@ -1,10 +1,11 @@
 # TurboMusic, egui trial
 
-Step 2 of TurboMusic's `docs/development/NATIVE_PLAN.md`: a throwaway-sized desktop app, so the owner can judge egui. One album list, one player bar, Liquid Glass in the dark. Nothing here is meant to be kept as it is.
+Step 2 of TurboMusic's `docs/development/NATIVE_PLAN.md`: a throwaway-sized desktop app, so the owner can judge egui. Albums, Songs and Queue in a floating dock, a player bar, a full-screen player with lyrics, Liquid Glass in the dark. Nothing here is meant to be kept as it is.
 
-- **Look:** copied from the Compose kit in turboengine (`modules/compose-kit`, `2096720`). `assets/kit/looks.json` and `palettes.json` are the kit's own files, read by `src/kit.rs`. Do not retype their values; copy newer files over them.
+- **Look:** copied from the Compose kit in turboengine (`modules/compose-kit`, `2096720`; the menu's motion from `0319855`). `assets/kit/looks.json` and `palettes.json` are the kit's own files, read by `src/kit.rs`. Do not retype their values; copy newer files over them.
 - **Rules:** the library, the order of the queue and the ratings come from TurboMusic's `native/core` (`5dd17c4` in `Cargo.toml`).
 - **Read only:** the app sends GET requests to the server and nothing else. No votes, plays or edits.
+- **Lyrics:** `GET /api/lyrics`. The server asks lrclib.net with the artist, title, album and length, as it does for the web app. It keeps the answer in memory only: nothing is written to its disk or database.
 - **Its own folders:** `~/.config`, `~/.local/share` and `~/.cache`, each under `turbomusic-egui-trial`. The access token from the pairing code is in `settings.json` there, readable by the user only. TurboMusic's own folders are never opened.
 - **No updater.**
 
@@ -15,6 +16,10 @@ Step 2 of TurboMusic's `docs/development/NATIVE_PLAN.md`: a throwaway-sized desk
 | `src/app.rs` | what the app knows and does: server, queue, playing |
 | `src/ui.rs` | the pages, sheets and menus |
 | `src/kit.rs`, `icons.rs`, `goo.rs` | the kit's parts in egui |
+| `src/dock.rs` | the dock: the kit's `LiquidBottomTabs` and how its selection moves |
+| `src/full.rs`, `mood.rs` | the full-screen player; its colours, taken from the cover |
+| `src/lyrics.rs` | reading, asking for and keeping lyrics |
+| `src/calm.rs` | less movement and more contrast, when the desktop asks for them |
 | `src/glass.rs`, `glass.wgsl` | the glass: egui is drawn in layers, blurred and bent between them |
 | `src/player.rs`, `decode.rs`, `resample.rs`, `eq.rs` | sound: MP3, M4A, Opus, OGG, FLAC, WAV; gapless, crossfade, ten bands |
 | `src/store.rs` | the library's copy on this computer: SQLite, saved page by page with its cursor |
@@ -46,6 +51,19 @@ draws without a window. `--times` prints how long the start took. A push to `cla
 The trial does far less than the real app, so part of the gap will close as it grows. Software drawing also adds memory a graphics card would not. Processor use is not compared: software drawing makes that meaningless.
 The trial draws nothing while idle, and 4 pictures a second while a song plays.
 
+### The full-screen player
+25 Dec 2026, same machine, **still drawn in software**, at 907x573 points and 1.5x, with timed lyrics:
+
+| | Pictures a second | One picture |
+|---|---|---|
+| Player open, a song plays | about 25 | 22 ms, slowest 31 to 40 ms |
+| Player open, paused | 0 | |
+| Less movement | 4 | |
+| Player closed, a song plays | 4 | |
+
+The app's own part of a picture is 0.1 to 0.2 ms; the rest is drawing, which here is the processor's work. At 1960x1100 points and 2x that is 121 ms a picture, so nothing here says how smooth it is on a graphics card. Blurred words are kept in a texture of their own and are redrawn only when they change.
+Memory in a real X11 window with the demo library (PSS): 138 MB on the albums, 150 MB with the player open. That run had no lyrics on the screen.
+
 ### Starting with a large library
 Same machine, a made-up library of 464,297 records (2,000 albums, 20,000 songs, about 40,000 votes, 400,000 plays) behind a link of 60 ms and 2.5 MB/s:
 
@@ -65,10 +83,10 @@ A wheel step moves 120 points, as in Chromium 161 on the same machine (measured;
 
 ## Checked, and how
 - **By test:** every format decodes to its exact length, jumps land on the exact sample, no gap between songs of one piece, crossfade, each equaliser band, a stream that is cut off and resumes.
-- **By script, without a window:** search, menus (also right-click and Shift+F10), dragging in the queue and Alt+arrows, a wrong pairing code, small and large windows, the names a screen reader gets.
-- **In a real window here:** X11 (Xvfb) and Wayland (Weston), typing, Space, Ctrl+F, media keys over MPRIS.
+- **By script, without a window:** search, menus (also right-click and Shift+F10), dragging in the queue (its page and in the player) and Alt+arrows, the dock pressed, dragged and let go, lyrics that are timed, untimed, missing and instrumental, scrolling them by hand, jumping by click or Enter, narrow windows, less movement, more contrast, the Songs page with 20,000 songs, a wrong pairing code, small and large windows, the names a screen reader gets.
+- **In a real window here:** X11 (Xvfb) and Wayland (Weston), typing, Space, Ctrl+F, media keys over MPRIS, the full-screen player, Escape (X11), KDE's animation speed at Instant (its settings file, on X11).
 - **By the owner, on Kubuntu:** the look, the sound on a real sound card, scrolling (smooth; the step was too short, which is changed since).
-- **Not checked:** numbers on a real graphics card, KDE's scroll speed setting (the app follows the number of steps the desktop sends), a real screen reader (Orca), Cloudflare Access, the start with a real library.
+- **Not checked:** how smooth the dock and the full-screen player are on a real graphics card, the desktop portal's own reduced motion and contrast settings, lyrics that a real server found, KDE's scroll speed setting (the app follows the number of steps the desktop sends), a real screen reader (Orca), Cloudflare Access, the start with a real library.
 
 ## Known limits
 - M4A is AAC-LC only; HE-AAC does not play.

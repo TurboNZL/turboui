@@ -1,14 +1,22 @@
 // The light behind the page, and what is glass over it. Lens, highlight and shadow after Backdrop (github.com/Kyant0/AndroidLiquidGlass, Apache 2.0), the menu
 // after compose-kit's Goo.kt; both as compose-kit uses them. All lengths in pixels.
 struct Light { at: vec2f, size: vec2f, ink: vec4f }
-struct Pane { rect: vec4f, fill: vec4f, round: f32, high: f32, amount: f32, alpha: f32, thick: f32, p0: f32, p1: f32, p2: f32 }
+// `rim`: how strong its lit edge is; `lit`: a light under a press, where (x) and how strong
+struct Pane { rect: vec4f, fill: vec4f, round: f32, high: f32, amount: f32, alpha: f32, thick: f32, rim: f32, lit: vec2f }
+struct Patch { at: vec2f, spread: f32, weight: f32, ink: vec4f }
+// `look`: how blurred (0 to 2), how strong, how white
+struct Words { rect: vec4f, look: vec4f }
 struct Scene {
     size: vec2f, scale: f32, press: f32,
     bg: vec4f,
     lights: array<Light, 4>,
-    panes: array<Pane, 8>,
+    panes: array<Pane, 9>,
     drop: vec4f,
     body: vec4f, menu: vec4f, radii: vec2f, soft: f32, pad: f32, neck: vec2f, room: vec2f, menu_fill: vec4f,
+    // the dock's lens: its press and how much of it is seen; the player's background: how much of it is seen; the words: where they fade out
+    lens: vec4f, lens_look: vec4f, veil: vec4f, fade: vec4f,
+    patches: array<Patch, 6>,
+    words: array<Words, 24>,
 }
 @group(0) @binding(0) var<uniform> u: Scene;
 @group(1) @binding(0) var smp: sampler;
@@ -67,7 +75,8 @@ fn over(top: vec4f, under: vec4f) -> vec4f { return top + under * (1.0 - top.a);
         // the lit edge: strongest where it faces the light at 45 degrees
         let w = 0.5 * u.scale;
         let edge = clamp(w + 0.5 + sd, 0.0, 1.0) * 0.6 + 0.4 * clamp(1.0 + sd / (w * 3.0), 0.0, 1.0);
-        g += 0.5 * edge * abs(dot(slope(p, half, r), vec2f(0.70710678)));
+        g += 0.5 * n.rim * edge * abs(dot(slope(p, half, r), vec2f(0.70710678)));
+        if (n.lit.y > 0.0) { let far = min(half.x, half.y) * 3.0; g += n.lit.y * (0.08 + 0.15 * (1.0 - smoothstep(far * 0.5, far, distance(o.at.xy, vec2f(n.lit.x, mid.y))))); }
         c = vec4f(min(g, vec3f(1.0)) * inside, inside);
     }
     return over(c, vec4f(0.0, 0.0, 0.0, shadow)) * n.alpha;
@@ -95,6 +104,55 @@ fn over(top: vec4f, under: vec4f) -> vec4f { return top + under * (1.0 - top.a);
         c = vec4f(min(k, vec3f(1.0)) * inside, inside);
     }
     return over(c, vec4f(0.0, 0.0, 0.0, shadow));
+}
+
+// ---- the dock's lens: `sharp` is the page with the dock on it once more, in the accent colour; it is only ever seen through here
+@vertex fn lens_box(@builtin(vertex_index) v: u32) -> Out { let m = 36.0 * u.scale; return Out(place(mix(u.lens.xy - m, u.lens.zw + m, corner(v))), 0u); }
+@fragment fn dock_lens(o: Out) -> @location(0) vec4f {
+    let half = (u.lens.zw - u.lens.xy) * 0.5; let mid = (u.lens.xy + u.lens.zw) * 0.5; let p = o.at.xy - mid;
+    let r = min(half.x, half.y); let press = u.lens_look.x;
+    let sd = box(p, half, r);
+    let inside = clamp(0.5 - sd, 0.0, 1.0);
+    let shadow = 0.1 * press * haze(box(p - vec2f(0.0, 4.0 * u.scale), half, r), 24.0 * 0.57735 * u.scale) * (1.0 - inside);
+    var c = vec4f(0.0);
+    if (inside > 0.0) {
+        let g = slope(p, half, r);
+        let d = lens(min(sd, 0.0), 10.0 * u.scale * press, 14.0 * u.scale * press);
+        let part = d * (p.x * p.y) / (half.x * half.y) * g;
+        let at = o.at.xy - d * g;
+        var k = vec3f(textureSampleLevel(sharp, smp, (at + part) / u.size, 0.0).r, textureSampleLevel(sharp, smp, at / u.size, 0.0).g, textureSampleLevel(sharp, smp, (at - part) / u.size, 0.0).b);
+        k = mix(k, vec3f(u.lens_look.y), 0.1 * (1.0 - press));
+        k *= 1.0 - 0.03 * press;
+        k *= 1.0 - 0.15 * press * haze(-sd - 8.0 * u.scale * press, 8.0 * 0.57735 * u.scale);
+        let w = 0.5 * u.scale;
+        k += 0.5 * press * (clamp(w + 0.5 + sd, 0.0, 1.0) * 0.6 + 0.4 * clamp(1.0 + sd / (w * 3.0), 0.0, 1.0)) * abs(dot(g, vec2f(0.70710678)));
+        c = vec4f(min(k, vec3f(1.0)) * inside, inside);
+    }
+    return over(c, vec4f(0.0, 0.0, 0.0, shadow)) * u.lens_look.z;
+}
+
+// ---- the full-screen player: the cover's own colours in large soft patches, and the words of the song over them
+fn patches(p: vec2f) -> vec3f {
+    let wide = max(u.size.x, u.size.y);
+    var sum = vec3f(0.0); var all = 1e-5;
+    for (var i = 0; i < 6; i++) { let q = u.patches[i]; let d = (p - q.at) / (wide * q.spread); let w = q.weight * exp(-0.5 * dot(d, d)) + 1e-5; sum += w * q.ink.rgb; all += w; }
+    return sum / all;
+}
+@fragment fn veil(o: Out) -> @location(0) vec4f {
+    let n = fract(52.9829189 * fract(dot(floor(o.at.xy), vec2f(0.06711056, 0.00583715)))) - 0.5;
+    return vec4f(patches(o.at.xy) + n / 255.0, 1.0) * u.veil.x;
+}
+@vertex fn words_box(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Out { let r = u.words[i].rect; return Out(place(mix(r.xy, r.zw, corner(v))), i); }
+@fragment fn words(o: Out) -> @location(0) vec4f {
+    let l = u.words[o.i].look; let at = o.at.xy / u.size;
+    // the letters themselves, a little soft, and softer
+    let m = mix(mix(textureSampleLevel(sharp, smp, at, 0.0).a, textureSampleLevel(blurred, smp, at, 0.0).a, clamp(l.x, 0.0, 1.0)), textureSampleLevel(blurrier, smp, at, 0.0).a, clamp(l.x - 1.0, 0.0, 1.0));
+    let fade = smoothstep(u.fade.x, u.fade.y, o.at.y) * (1.0 - smoothstep(u.fade.z, u.fade.w, o.at.y));
+    // what is not being sung takes its colour from the background right behind it
+    let c = patches(o.at.xy); let bright = c / max(max(c.r, max(c.g, c.b)), 0.01);
+    let ink = mix(mix(vec3f(1.0), bright, 0.42), vec3f(1.0), l.z);
+    let a = m * l.y * fade;
+    return vec4f(ink * a, a);
 }
 
 fn shape(p: vec2f) -> f32 {

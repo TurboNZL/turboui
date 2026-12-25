@@ -1,15 +1,19 @@
 //! TurboMusic's desktop trial in egui: step 2 of NATIVE_PLAN.md. This file is the window; see README.md for the rest.
 
 mod app;
+mod calm;
 mod covers;
 mod decode;
 mod demo;
+mod dock;
 mod eq;
 mod glass;
 mod goo;
 mod gpu;
 mod icons;
 mod kit;
+mod lyrics;
+mod mood;
 mod media;
 mod net;
 mod player;
@@ -88,6 +92,8 @@ impl ApplicationHandler<Said> for Shell {
         input.init_accesskit(el, &window, self.proxy.clone());
         let app = app::App::new(&ctx, true);
         let view = ui::View::new(&ctx, &app);
+        let c = ctx.clone();
+        calm::follow(Arc::new(move || c.request_repaint()));
         let proxy = self.proxy.clone();
         let media = media::Media::new(move |e| { let _ = proxy.send_event(Said::Media(e)); });
         window.set_visible(true);
