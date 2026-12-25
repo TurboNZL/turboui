@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><meta name="color-scheme" content="dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; connect-src http: https:; base-uri 'none'; form-action 'none'">
+<title>Open my music (test)</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#111418;color:#e8eaed;font:17px/1.5 system-ui,sans-serif}
+main{max-width:30rem;margin:0 auto;padding:12vh 20px 40px}h1{font-size:28px;margin:0 0 8px}p{margin:0 0 16px;color:#b6bcc4}
+button{font:600 17px system-ui;border:0;border-radius:14px;padding:14px 18px;background:#262b32;color:#e8eaed;cursor:pointer}
+button:focus-visible,input:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #8ab4f8;outline-offset:2px}
+#open{width:100%;background:#ff5a52;color:#1a0605;font-size:20px;padding:18px;margin:12px 0}button:disabled{opacity:.6}
+#say{min-height:1.5em;color:#e8eaed}ul{list-style:none;padding:0;margin:0 0 16px}
+li{background:#1a1e24;border-radius:14px;padding:12px 14px;margin-bottom:8px;display:flex;gap:10px;align-items:center;justify-content:space-between}
+li div{min-width:0;overflow-wrap:anywhere}li small{display:block;color:#b6bcc4}li button{padding:8px 12px;font-size:15px}a{color:#8ab4f8}
+form{display:flex;gap:8px;margin-bottom:16px}input{flex:1;min-width:0;font:17px system-ui;padding:12px;border-radius:12px;border:1px solid #3a4049;background:#1a1e24;color:#e8eaed}
+details{margin-top:28px}summary{cursor:pointer;margin-bottom:12px}.row{display:flex;gap:8px;flex-wrap:wrap}[hidden]{display:none!important}
+</style></head><body><main>
+<h1>Open my music</h1>
+<p id="why">This finds your TurboMusic. Your browser may ask to look for devices on your network. That is how it checks whether you are at home.</p>
+<button id="open">Open my music</button><p id="say" role="status"></p>
+<ul id="pick" hidden></ul>
+<details open><summary>Addresses and test tools</summary>
+<ul id="list"></ul>
+<form id="add"><input id="addr" aria-label="Another address" placeholder="https://your-address" autocapitalize="off" autocomplete="off" spellcheck="false"><button>Add</button></form>
+<div class="row"><button id="check">Just check, don't open</button><button id="copy" hidden>Copy result</button></div>
+<p style="margin-top:16px">Addresses are saved in this browser only. Never put your access token here.</p>
+</details></main><script src="door.js"></script></body></html>
