@@ -13,14 +13,15 @@ type Key = (String, u32);
 struct Wishes { list: Vec<Key>, busy: HashSet<Key>, far: HashSet<String>, landed: VecDeque<(Key, Option<(ColorImage, Mood)>)>, client: Option<Client>, asked: u64, over: bool }
 struct Kept { pic: Option<(TextureHandle, Mood)>, used: u64, since: f64 }
 
-pub struct Covers { wishes: Arc<(Mutex<Wishes>, Condvar)>, kept: HashMap<Key, Kept>, near: Vec<Key>, ahead: Vec<Key>, turn: u64, dir: PathBuf, /** handed to the graphics card in this picture */ pub taken: u8, /** seen in this picture and not here yet */ pub missing: usize }
+pub struct Covers { wishes: Arc<(Mutex<Wishes>, Condvar)>, kept: HashMap<Key, Kept>, /** how often each could not be had */ failed: HashMap<Key, u32>, /** when one that is on the screen is due again */ due: Option<f64>, near: Vec<Key>, ahead: Vec<Key>, turn: u64, dir: PathBuf, /** handed to the graphics card in this picture */ pub taken: u8, /** seen in this picture and not here yet */ pub missing: usize }
 
 /// the side of a small cover, in pixels
 pub const SMALL: u32 = 256;
 /// the most pictures kept at once, beyond those in use
 const MOST: usize = 160;
-/// a cover that could not be had is asked for again after this long
-const AGAIN: f64 = 30.0;
+/// a cover that could not be had is asked for again after this long, and after twice that the next time, up to ten minutes
+const AGAIN: f64 = 3.0;
+fn later(tries: u32) -> f64 { (AGAIN * 2f64.powi(tries.min(10) as i32 - 1)).min(600.0) }
 
 /// a hash and nothing else may become a file name or an address
 fn plain(id: &str) -> bool { !id.is_empty() && id.len() <= 128 && id.bytes().all(|b| b.is_ascii_alphanumeric()) }
@@ -88,7 +89,7 @@ impl Covers {
                 ctx.request_repaint();
             });
         }
-        Covers { wishes, kept: HashMap::new(), near: Vec::new(), ahead: Vec::new(), turn: 0, dir, taken: 0, missing: 0 }
+        Covers { wishes, kept: HashMap::new(), failed: HashMap::new(), due: None, near: Vec::new(), ahead: Vec::new(), turn: 0, dir, taken: 0, missing: 0 }
     }
     pub fn client(&mut self, client: Option<Client>) {
         let mut q = self.wishes.0.lock().expect("covers");
@@ -97,13 +98,19 @@ impl Covers {
         for (k, _) in std::mem::take(&mut q.landed) { q.busy.remove(&k); }
         drop(q);
         self.kept.retain(|_, k| k.pic.is_some());
+        self.failed.clear();
     }
+    /// how many covers cannot be shown at the moment, of those that were asked for
+    pub fn gone(&self) -> usize { self.failed.len() }
+    /// in how many seconds a cover on the screen is to be asked for once more: nothing else may be moving then
+    pub fn again(&self, now: f64) -> Option<f64> { self.due.map(|d| (d - now).max(0.05)) }
     /// Once a picture, before anything is drawn. Only a few are taken in at a time while the page moves, so that no picture comes late for them.
     pub fn turn(&mut self, ctx: &Context, moving: bool) {
         self.turn += 1;
         self.taken = 0;
         self.near.clear();
         self.ahead.clear();
+        self.due = None;
         let now = ctx.input(|i| i.time);
         let mut room = if moving { 2 } else { 8 };
         let mut some = Vec::new();
@@ -119,6 +126,7 @@ impl Covers {
             !q.landed.is_empty()
         };
         for (key, pic) in some {
+            if pic.is_some() { self.failed.remove(&key); } else { *self.failed.entry(key.clone()).or_default() += 1; }
             let pic = pic.map(|(p, m)| { self.taken += 1; (ctx.load_texture(&key.0, p, TextureOptions::LINEAR), m) });
             self.kept.insert(key, Kept { pic, used: self.turn, since: now });
         }
@@ -136,7 +144,10 @@ impl Covers {
         if q.list != list { q.list = list; if !q.list.is_empty() { self.wishes.1.notify_all(); } }
     }
     fn has(&mut self, key: &Key, now: f64) -> bool {
-        if self.kept.get(key).is_some_and(|k| k.pic.is_none() && now - k.since > AGAIN) { self.kept.remove(key); }
+        if let Some(k) = self.kept.get(key).filter(|k| k.pic.is_none()) {
+            let due = k.since + later(self.failed.get(key).copied().unwrap_or(1));
+            if now >= due { self.kept.remove(key); } else { self.due = Some(self.due.map_or(due, |d| d.min(due))); }
+        }
         match self.kept.get_mut(key) { Some(k) => { k.used = self.turn; true } None => false }
     }
     /// The picture, and how long it has been here. None: not here (yet).

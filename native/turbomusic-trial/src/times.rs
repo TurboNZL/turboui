@@ -12,12 +12,13 @@ struct Log { lines: Vec<(f64, String)>, first: Option<f64>, pulls: u32, waited: 
 pub fn start() { START.get_or_init(Instant::now); }
 pub fn since_start() -> f64 { START.get_or_init(Instant::now).elapsed().as_secs_f64() }
 /// Notes that something is done, with the seconds since the start.
-pub fn note(what: impl Into<String>) { let (at, what) = (since_start(), what.into()); if ALOUD.load(std::sync::atomic::Ordering::Relaxed) { println!("{at:.2} s  {what}"); } let mut l = LOG.lock().expect("times"); if l.lines.len() < 40 { l.lines.push((at, what)); } }
-/// Another server or library: its times start from nothing.
-pub fn again() { *LOG.lock().expect("times") = Log { lines: vec![(since_start(), "Another library was chosen".into())], first: None, pulls: 0, waited: 0.0, saved: 0.0, records: 0, failed: 0 }; }
+pub fn note(what: impl Into<String>) { let (at, what) = (since_start(), what.into()); if ALOUD.load(std::sync::atomic::Ordering::Relaxed) { println!("{at:.2} s  {what}"); } let mut l = LOG.lock().expect("times"); if l.lines.len() >= 60 { l.lines.remove(0); } l.lines.push((at, what)); }
+/// Another server or library: what the server took is counted anew, what was said before stays.
+pub fn again() { { let mut l = LOG.lock().expect("times"); (l.first, l.pulls, l.waited, l.saved, l.records, l.failed) = (None, 0, 0.0, 0.0, 0, 0); } note("Another library was chosen"); }
 pub fn pulled(records: usize, waited: f64) { let mut l = LOG.lock().expect("times"); l.pulls += 1; l.waited += waited; l.records += records; l.first.get_or_insert(waited); }
 pub fn saved(took: f64) { LOG.lock().expect("times").saved += took; }
-pub fn failed() { LOG.lock().expect("times").failed += 1; }
+/// What stands in brackets is left out: it can hold an address.
+pub fn failed(why: &str) { let first = { let mut l = LOG.lock().expect("times"); l.failed += 1; l.failed <= 3 }; if first { note(format!("A request failed: {}", why.split(" (").next().unwrap_or(""))); } }
 
 pub fn thousands(n: usize) -> String { let s = n.to_string(); let mut out = String::new(); for (i, c) in s.chars().enumerate() { if i > 0 && (s.len() - i) % 3 == 0 { out.push(','); } out.push(c); } out }
 
@@ -30,7 +31,7 @@ pub fn lines() -> Vec<String> {
         None => v.push("The server has not answered yet".into()),
         Some(f) => v.push(format!("Server: first answer took {f:.2} s; {} asked, {} records, {:.2} s waiting, {:.2} s saving", l.pulls, thousands(l.records), l.waited, l.saved)),
     }
-    if l.failed > 0 { v.push(format!("Server: could not be reached {} times", l.failed)); }
+    if l.failed > 0 { v.push(format!("Server: {} requests failed", l.failed)); }
     v
 }
 

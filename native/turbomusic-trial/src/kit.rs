@@ -4,7 +4,7 @@ use crate::icons;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use egui::epaint::text::VariationCoords;
 use egui::text::{LayoutJob, TextFormat};
-use egui::{Align2, Color32, Context, CornerRadius, FontFamily, FontId, Id, Mesh, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2, WidgetInfo, Role, pos2, vec2};
+use egui::{Align2, Color32, Context, FontFamily, FontId, Id, Mesh, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2, WidgetInfo, Role, pos2, vec2};
 use serde_json::Value;
 
 #[derive(Clone, Debug)]
@@ -143,6 +143,23 @@ fn outline(r: Rect, round: f32, out: f32) -> impl Iterator<Item = Pos2> {
     let corners = [(pos2(r.right() - round, r.top() + round), -0.25), (pos2(r.right() - round, r.bottom() - round), 0.0), (pos2(r.left() + round, r.bottom() - round), 0.25), (pos2(r.left() + round, r.top() + round), 0.5)];
     corners.into_iter().flat_map(move |(c, turn)| (0..=n).map(move |i| c + (round + out) * Vec2::angled((turn + 0.25 * i as f32 / n as f32) * std::f32::consts::TAU)))
 }
+/// Fills a rounded box. egui's own fill is not used for these: where the corners fill a whole side it can keep two points at almost the same place, and a thin
+/// line then runs across that quarter of the shape.
+pub fn fill(p: &Painter, r: Rect, round: f32, colour: Color32) {
+    if colour == Color32::TRANSPARENT || !r.is_positive() { return; }
+    let px = p.pixels_per_point();
+    let snap = |v: f32| (v * px).round() / px;
+    let r = Rect::from_min_max(pos2(snap(r.left()), snap(r.top())), pos2(snap(r.right()), snap(r.bottom())));
+    if !r.is_positive() { return; }
+    let soft = (0.5 / px).min(r.size().min_elem() / 2.0);
+    let round = round.min(r.width() / 2.0).min(r.height() / 2.0).max(soft + 0.01);
+    let mut m = Mesh::default();
+    m.colored_vertex(r.center(), colour);
+    for (out, c) in [(-soft, colour), (soft, Color32::TRANSPARENT)] { for q in outline(r, round, out) { m.colored_vertex(q, c); } }
+    let n = (m.vertices.len() as u32 - 1) / 2;
+    for i in 0..n { let j = (i + 1) % n; let (a, b, c, d) = (1 + i, 1 + j, 1 + n + i, 1 + n + j); m.add_triangle(0, a, b); m.add_triangle(a, c, b); m.add_triangle(b, c, d); }
+    p.add(Shape::mesh(m));
+}
 /// A thin edge whose colour depends on how far down it is (0 to 1).
 pub fn rim(p: &Painter, r: Rect, round: f32, wide: f32, colour: impl Fn(f32) -> Color32) {
     let soft = 1.0 / p.pixels_per_point();
@@ -178,7 +195,7 @@ fn sheen(p: &Painter, r: Rect, round: f32) {
     shade(p, r, round, |q| { let t = ((q.x - r.left()) / r.width() + (q.y - r.top()) / r.height()) / 2.0; white(if t < 0.44 { 0.06 + (0.005 - 0.06) * t / 0.44 } else { 0.005 + (0.03 - 0.005) * (t - 0.44) / 0.56 }) });
 }
 pub fn card(p: &Painter, k: &Kit, r: Rect, round: f32) {
-    p.rect_filled(r, CornerRadius::same(round as u8), k.l.card_fill);
+    fill(p, r, round, k.l.card_fill);
     sheen(p, r, round);
     rim(p, r, round, 1.0, |t| white(0.22 + (0.04 - 0.22) * t));
 }
@@ -215,7 +232,7 @@ fn lit(ui: &Ui, q: &Response) -> (Pos2, f32) {
 pub fn glow(ui: &Ui, k: &Kit, q: &Response, r: Rect, round: f32) {
     let (at, g) = lit(ui, q);
     let h = ease(ui.ctx(), q.id.with("hover"), q.hovered(), 0.10, 0.18);
-    if h > 0.0 { ui.painter().rect_filled(r, CornerRadius::same(round as u8), white(0.055 * h)); }
+    if h > 0.0 { fill(ui.painter(), r, round, white(0.055 * h)); }
     if g > 0.0 { let c = blend(k.p.accent, Color32::WHITE, 0.25); let wide = r.size().max_elem() * (0.35 + 0.65 * g); shade(ui.painter(), r, round, |q| see(c, 0.34 * g * (1.0 - (q - at).length() / wide).max(0.0))); }
 }
 /// Gives a little under the press and springs back.
@@ -224,7 +241,7 @@ pub fn squeeze(ui: &Ui, q: &Response, to: f32) -> f32 { spring(ui.ctx(), q.id.wi
 /// The kit's `glassy`: a control inside a page or a bar, glass in look but without blur.
 fn glassy(ui: &Ui, k: &Kit, q: &Response, r: Rect, round: f32, strong: bool) {
     let p = ui.painter();
-    if strong { shade(p, r, round, |q| see(k.p.accent, 0.96 - 0.24 * ((q.x - r.left()) / r.width() + (q.y - r.top()) / r.height()) / 2.0)); } else { p.rect_filled(r, CornerRadius::same(round.min(r.height() / 2.0) as u8), see(k.p.surface, 0.50)); }
+    if strong { shade(p, r, round, |q| see(k.p.accent, 0.96 - 0.24 * ((q.x - r.left()) / r.width() + (q.y - r.top()) / r.height()) / 2.0)); } else { fill(p, r, round.min(r.height() / 2.0), see(k.p.surface, 0.50)); }
     sheen(p, r, round);
     let h = ease(ui.ctx(), q.id.with("hover"), q.hovered(), 0.10, 0.18);
     if h > 0.0 { shade(p, r, round, |_| white(0.07 * h)); }
@@ -327,10 +344,10 @@ pub fn thin(ui: &Ui, k: &Kit, r: Rect, id: Id, value: f32, label: &str, says: &d
     let high = 5.0 + 4.0 * more;
     let all = Rect::from_center_size(r.center(), vec2(r.width(), high));
     let p = ui.painter();
-    let round = CornerRadius::same((high / 2.0).round() as u8);
-    p.rect_filled(all, round, see(k.p.fg, 0.28));
+    let round = high / 2.0;
+    fill(p, all, round, see(k.p.fg, 0.28));
     // cut off straight at the end, as the line it is
-    p.with_clip_rect(Rect::from_min_max(all.min, pos2(all.left() + all.width() * x, all.bottom())).intersect(ui.clip_rect())).rect_filled(all, round, see(k.p.fg, 0.92));
+    fill(&p.with_clip_rect(Rect::from_min_max(all.min, pos2(all.left() + all.width() * x, all.bottom())).intersect(ui.clip_rect())), all, round, see(k.p.fg, 0.92));
     ring(ui, k, &q, all, high / 2.0);
     out
 }
@@ -352,15 +369,15 @@ pub fn slider(ui: &Ui, k: &Kit, glass: &mut Glass, r: Rect, id: Id, value: f32, 
     let p = ui.painter();
     let x = at.x.clamp(0.0, 1.0);
     let track = |a: f32, b: f32| if upright { Rect::from_min_max(pos2(r.center().x - 3.0, r.bottom() - b * long), pos2(r.center().x + 3.0, r.bottom() - a * long)) } else { Rect::from_min_max(pos2(r.left() + a * long, r.center().y - 3.0), pos2(r.left() + b * long, r.center().y + 3.0)) };
-    p.rect_filled(track(0.0, 1.0), 3, see(Color32::from_rgb(0x78, 0x78, 0x80), 0.36));
-    p.rect_filled(track(0.0, x), 3, k.p.accent);
+    fill(p, track(0.0, 1.0), 3.0, see(Color32::from_rgb(0x78, 0x78, 0x80), 0.36));
+    fill(p, track(0.0, x), 3.0, k.p.accent);
     let (w, h) = (40.0, 24.0);
     let along = (x * long).clamp(w / 4.0, (long - w / 4.0).max(w / 4.0));
     let (middle, size) = if upright { (pos2(r.center().x, r.bottom() - along), vec2(h * sy, w * sx)) } else { (pos2(r.left() + along, r.center().y), vec2(w * sx, h * sy)) };
     let t = Rect::from_center_size(middle, size);
     if press > 0.01 { glass.drop = Some(Drop { rect: t, press }); } else {
-        for i in 0..4 { p.rect_filled(t.translate(vec2(0.0, 0.5)).expand(i as f32), CornerRadius::same(24), Color32::from_black_alpha(10)); }
-        p.rect_filled(t, CornerRadius::same((t.size().min_elem() / 2.0) as u8), Color32::WHITE);
+        for i in 0..4 { fill(p, t.translate(vec2(0.0, 0.5)).expand(i as f32), 24.0, Color32::from_black_alpha(10)); }
+        fill(p, t, t.size().min_elem() / 2.0, Color32::WHITE);
     }
     ring(ui, k, &q, t, t.size().min_elem() / 2.0);
     out
@@ -370,7 +387,7 @@ pub fn slider(ui: &Ui, k: &Kit, glass: &mut Glass, r: Rect, id: Id, value: f32, 
 pub fn field(ui: &mut Ui, k: &Kit, r: Rect, id: Id, value: &mut String, hint: &str, bare: bool) -> Response {
     let focus = ui.memory(|m| m.has_focus(id));
     if !bare {
-        ui.painter().rect_filled(r, CornerRadius::same(k.l.field as u8), see(k.p.raised, 0.5));
+        fill(ui.painter(), r, k.l.field, see(k.p.raised, 0.5));
         rim(ui.painter(), r, k.l.field, if focus { 2.0 } else { 1.0 }, |_| if focus { k.p.accent } else { white(0.16) });
     }
     let inner = if bare { r } else { r.shrink2(vec2(14.0, 0.0)) };
@@ -379,4 +396,41 @@ pub fn field(ui: &mut Ui, k: &Kit, r: Rect, id: Id, value: &mut String, hint: &s
     let now = value.clone();
     q.widget_info(|| WidgetInfo { label: Some(hint.into()), ..WidgetInfo::text_edit(enabled, &now, &now, hint) });
     q
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// The most that parts of a filled shape lie over each other, in square points, over many places, sizes and scales. Drawn see-through, such a place shows as a line.
+    fn over(size: impl Fn(f32) -> Vec2, draw: &dyn Fn(&Painter, Rect)) -> (f32, String) {
+        let ctx = Context::default();
+        let mut worst = (0f32, String::new());
+        for n in 0..90 { for i in 0..24 {
+            let r = Rect::from_center_size(pos2(137.0 + i as f32 * 43.371 + n as f32 * 0.173, 911.3 - i as f32 * 27.8137), size(10.0 + n as f32 * 0.5));
+            for scale in [1.0, 1.2, 1.5, 2.0] {
+                let mut input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 1000.0))), ..Default::default() };
+                input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(scale);
+                let out = ctx.run_ui(input, |ui| draw(ui.painter(), r));
+                for p in ctx.tessellate(out.shapes.clone(), scale) { if let egui::epaint::Primitive::Mesh(m) = p.primitive {
+                    let (mut one, mut other) = (0f64, 0f64);
+                    for t in m.indices.chunks(3) { let [a, b, c] = [0, 1, 2].map(|i| m.vertices[t[i] as usize].pos); let x = (b - a).rot90().dot(c - a) as f64 / 2.0; if x > 0.0 { one += x } else { other -= x } }
+                    let o = one.min(other) as f32;
+                    if o > worst.0 { worst = (o, format!("{r:?} at {scale}")); }
+                } }
+                out.drop_without_applying_deltas();
+            }
+        } }
+        worst
+    }
+    #[test] fn round_shapes_have_no_lines_in_them() {
+        for wide in [0.0, 60.0] {
+            let size = |s: f32| vec2(s + wide, s);
+            let egui = over(size, &|p, r| { p.rect_filled(r, egui::CornerRadius::same((r.height() / 2.0) as u8), Color32::WHITE); });
+            println!("egui's own, {wide} wider: {egui:?}");
+            for round in [100.0, 9.0, 16.0] {
+                let o = over(size, &|p, r| fill(p, r, round, Color32::WHITE));
+                assert!(o.0 < 0.01, "{wide} wider, round {round}: {o:?}");
+            }
+        }
+    }
 }

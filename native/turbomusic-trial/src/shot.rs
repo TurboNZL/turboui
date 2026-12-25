@@ -2,7 +2,7 @@
 //!
 //!     turbomusic-egui-trial --shot out.png --size 907x573 --scale 1.5 --steps "wait 2; right 200,300; wait 1"
 //!
-//! Steps: wait S, sleep S (real time, for sound), move X,Y, click X,Y, right X,Y, down X,Y, up X,Y, still, contrast (as if the desktop asked for less movement or more contrast), wheel NOTCHES (down is below 0), roll NOTCHES (one every 0.1 s of real time; says how many covers came late), watch S (as the window does it: draws when the app asks to, in real time, and says how often and how long it took), type TEXT, key [mod+]NAME, png FILE, tree FILE, say.
+//! Steps: wait S, sleep S (real time, for sound), move X,Y, click X,Y, right X,Y, down X,Y, up X,Y, still, contrast (as if the desktop asked for less movement or more contrast), wheel NOTCHES (down is below 0), roll NOTCHES (one every 0.1 s of real time; says how many covers came late), watch S (as the window does it: draws when the app asks to, in real time, and says how often and how long it took), type TEXT, key [mod+]NAME, png FILE, tree FILE, open (what lies over the page), say.
 
 use crate::{app::App, glass::Painter, gpu, ui::View};
 use egui::{Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, RawInput, pos2, vec2};
@@ -122,7 +122,8 @@ impl Shot {
             }
             "png" => self.png(rest),
             "tree" => self.tree(rest),
-            "say" => { let h = self.app.player.heard(); println!("{:?} at {:.2} of {:.1}, playing {}, queue {:?} + {:?}, status {:?}, notice {:?}\n{}", self.app.title(), h.pos, h.length, self.app.playing(), self.app.state.user, self.app.state.active, self.app.status, self.app.notice, crate::times::lines().join("\n")); }
+            "open" => println!("{}", self.view.open()),
+            "say" => { let h = self.app.player.heard(); println!("{:?} at {:.2} of {:.1}, playing {}, queue {:?} + {:?}, status {:?}, notice {:?}\n{}\n{}", self.app.title(), h.pos, h.length, self.app.playing(), self.app.state.user, self.app.state.active, self.app.status, self.app.notice, self.view.open(), crate::times::lines().join("\n")); }
             _ => panic!("no step called {word}"),
         }
     }

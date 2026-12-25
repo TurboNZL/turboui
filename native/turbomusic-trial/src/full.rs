@@ -20,9 +20,9 @@ pub(super) struct Full {
     pub open: bool, /** where the small cover is in the player bar */ pub home: Rect, back: Option<Id>, side: Option<Half>,
     /// how far the background has moved, and its colours as they are now
     drift: f32, last: f64, inks: Option<[([f32; 3], f32); 6]>,
-    made: (String, usize, u32, u32), rows: Vec<Row>, tops: Vec<f32>, high: Vec<f32>, hand: Option<f64>, scroll: f32, since: f64,
+    made: (String, usize, u32, u32), rows: Vec<Row>, tops: Vec<f32>, high: Vec<f32>, hand: Option<f64>, scroll: f32, since: f64, /** how far the volume's slider is out */ loud: f32,
 }
-impl Default for Full { fn default() -> Full { Full { open: false, home: Rect::from_min_size(Pos2::ZERO, Vec2::splat(56.0)), back: None, side: Some(Half::Words), drift: 0.0, last: 0.0, inks: None, made: Default::default(), rows: Vec::new(), tops: Vec::new(), high: Vec::new(), hand: None, scroll: 0.0, since: 0.0 } } }
+impl Default for Full { fn default() -> Full { Full { open: false, home: Rect::from_min_size(Pos2::ZERO, Vec2::splat(56.0)), back: None, side: Some(Half::Words), drift: 0.0, last: 0.0, inks: None, made: Default::default(), rows: Vec::new(), tops: Vec::new(), high: Vec::new(), hand: None, scroll: 0.0, since: 0.0, loud: 0.0 } } }
 
 fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
 fn between(a: Rect, b: Rect, t: f32) -> Rect { Rect::from_min_max(a.min.lerp(b.min, t), a.max.lerp(b.max, t)) }
@@ -111,7 +111,7 @@ impl View {
         let mut back = Backdrop { veil: (over * 1.5).min(1.0), patches, ..Default::default() };
         glass.dim = ((over - 0.42) / 0.58).max(0.0);
         let keys = glass.dim;
-        let (left, right, low) = (Rect::from_min_size(all.min + Vec2::splat(EDGE), Vec2::splat(44.0)), Rect::from_min_size(pos2(all.right() - EDGE - 184.0, all.top() + EDGE), vec2(184.0, 44.0)), Rect::from_min_size(all.max - vec2(EDGE + 88.0, EDGE + 44.0), vec2(88.0, 44.0)));
+        let (left, right, low) = (Rect::from_min_size(all.min + Vec2::splat(EDGE), Vec2::splat(44.0)), Rect::from_min_max(pos2(all.right() - EDGE - 44.0 - self.full.loud * OUT, all.top() + EDGE), pos2(all.right() - EDGE, all.top() + EDGE + 44.0)), Rect::from_min_size(all.max - vec2(EDGE + 88.0, EDGE + 44.0), vec2(88.0, 44.0)));
         for r in [left, right, low] { glass.bar(&k, r, 100.0); }
 
         let me = LayerId::new(Order::Middle, Id::unique("full player"));
@@ -139,7 +139,7 @@ impl View {
             let c = between(home, cover, over);
             let round = mix(16.0, 10.0, over);
             let soft = (c.width() / 120.0).min(4.0);
-            for i in 1..11 { ui.painter().rect_filled(c.translate(vec2(0.0, 3.0 * soft * over)).expand(i as f32 * soft), CornerRadius::same((round + i as f32 * soft) as u8), Color32::from_black_alpha((7.0 * over) as u8)); }
+            for i in 1..11 { kit::fill(ui.painter(), c.translate(vec2(0.0, 3.0 * soft * over)).expand(i as f32 * soft), round + i as f32 * soft, Color32::from_black_alpha((7.0 * over) as u8)); }
             let px = c.width() * ui.pixels_per_point();
             self.cover_of(ui, app, t.cover.as_deref(), c, round, if px > 700.0 { 1200 } else { 640 });
 
@@ -178,9 +178,7 @@ impl View {
 
             // the edges
             if kit::key(ui, &k, left.center(), 44.0, ic::CLOSE, "Close the player", false, true).clicked() { self.full.close(ctx); }
-            let v = Rect::from_min_max(pos2(right.left() + 26.0, right.top() + 8.0), pos2(right.right() - 58.0, right.bottom() - 8.0));
-            if let Some(s) = kit::slider(ui, &k, glass, v, Id::unique("volume here"), app.set.volume, "Volume", &|v| format!("{:.0}%", v * 100.0), 0.05, false) { app.volume(s.value); }
-            self.mute(ui, app, &k, pos2(right.right() - 24.0, right.center().y));
+            self.full.loud = self.volume(ui, app, &k, glass, pos2(right.right() - 22.0, right.center().y), 44.0);
             for (x, icon, label, what) in [(low.left() + 22.0, ic::LYRICS, "Lyrics", Half::Words), (low.right() - 22.0, ic::LIST, "Queue", Half::Queue)] {
                 let on = self.full.side == Some(what);
                 let r = Rect::from_center_size(pos2(x, low.center().y), Vec2::splat(36.0));

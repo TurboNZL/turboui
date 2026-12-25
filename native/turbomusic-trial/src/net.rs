@@ -30,12 +30,15 @@ impl Server {
     }
 }
 
+/// An answer that says nothing for this long will not go on: a connection can die half way without a word.
+const STALLED: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 25 });
+
 #[derive(Clone)]
 pub struct Client { agent: ureq::Agent, server: Arc<Server> }
 
 impl Client {
     pub fn new(server: Server) -> Client {
-        let agent = ureq::Agent::config_builder().timeout_connect(Some(Duration::from_secs(10))).timeout_recv_response(Some(Duration::from_secs(30))).max_redirects(3).build().into();
+        let agent = ureq::Agent::config_builder().timeout_connect(Some(Duration::from_secs(10))).timeout_recv_response(Some(Duration::from_secs(30))).timeout_per_read(Some(STALLED)).max_redirects(3).build().into();
         Client { agent, server: Arc::new(server) }
     }
     fn get(&self, path: &str, from: Option<u64>) -> Result<ureq::http::Response<ureq::Body>, String> {
@@ -50,11 +53,16 @@ impl Client {
         })
     }
     /// A page of records after `since`.
-    pub fn pull(&self, since: u64) -> Result<Value, String> {
-        let mut r = self.get(&format!("/api/sync/pull?since={since}&limit=5000"), None)?;
+    pub fn pull(&self, since: u64, most: usize) -> Result<Value, String> {
+        let mut r = self.get(&format!("/api/sync/pull?since={since}&limit={most}"), None)?;
         let html = r.headers().get("content-type").is_some_and(|t| t.to_str().is_ok_and(|t| t.starts_with("text/html")));
         if html { return Err("a sign-in page answered instead of the server: the code needs the Cloudflare Access service token".into()); }
         serde_json::from_reader(io::BufReader::new(r.body_mut().as_reader())).map_err(|e| format!("the server's answer cannot be read ({e})"))
+    }
+    /// The number of the last change on the server.
+    pub fn last(&self) -> Result<u64, String> {
+        let v: Value = serde_json::from_reader(io::BufReader::new(self.get("/api/status", None)?.body_mut().as_reader().take(1 << 20))).map_err(|_| "the server's answer cannot be read".to_string())?;
+        v["cursor"].as_u64().ok_or_else(|| "the server does not say how far it is".into())
     }
     /// The words of a song. The server looks them up and keeps nothing on disk.
     pub fn lyrics(&self, s: &crate::lyrics::Song) -> Result<Value, String> {

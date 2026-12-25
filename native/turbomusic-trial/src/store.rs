@@ -8,6 +8,9 @@ use std::path::Path;
 use turbomusic_core::library::Row;
 use turbomusic_core::sync::{Record, wins};
 
+/// Goes up when copies of earlier builds cannot be trusted to be complete.
+const CHECKED: i64 = 1;
+
 pub struct Store { db: Connection }
 type Res<T> = rusqlite::Result<T>;
 
@@ -36,8 +39,18 @@ impl Store {
             CREATE INDEX IF NOT EXISTS by_table ON records (tbl);
             CREATE TABLE IF NOT EXISTS reached (one INTEGER PRIMARY KEY CHECK (one = 1), cursor INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS whole (one INTEGER PRIMARY KEY CHECK (one = 1));")?;
-        Ok(Store { db })
+        let s = Store { db };
+        // Trials 1 and 2 could lose the part before a failed request and still say that they had everything, and trial 3 and 4 took that over.
+        // What is here stays and is shown; reading starts at the beginning once more and fills the holes.
+        if s.db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? < CHECKED { s.again()?; s.db.pragma_update(None, "user_version", CHECKED)?; }
+        Ok(s)
     }
+    /// Reads everything from the server again. Nothing that is here is thrown away.
+    pub fn again(&self) -> Res<()> { self.db.execute_batch("BEGIN; DELETE FROM reached; DELETE FROM whole; COMMIT;") }
+    /// Another library sits at this address now.
+    pub fn empty(&self) -> Res<()> { self.db.execute_batch("BEGIN; DELETE FROM records; DELETE FROM reached; DELETE FROM whole; COMMIT;") }
+    /// what is not deleted in a table, counted
+    pub fn live(&self, table: &str) -> usize { self.db.query_row("SELECT count(*) FROM records WHERE tbl = ? AND deleted = 0", [table], |r| r.get::<_, i64>(0)).unwrap_or(0) as usize }
     /// how far it has read on the server; 0: nothing yet
     pub fn cursor(&self) -> u64 { self.db.query_row("SELECT cursor FROM reached", [], |r| r.get::<_, i64>(0)).unwrap_or(0) as u64 }
     pub fn count(&self) -> usize { self.db.query_row("SELECT count(*) FROM records", [], |r| r.get::<_, i64>(0)).unwrap_or(0) as usize }
@@ -111,6 +124,18 @@ mod tests {
         let t: Vec<_> = s.rows("tracks").into_iter().map(|r| (r.id, r.data["title"].as_str().unwrap().to_owned())).collect();
         assert_eq!(t, [("b".to_string(), "new".to_string()), ("a".into(), "two".into())]);
         std::fs::remove_dir_all(d).unwrap();
+    }
+    #[test] fn a_copy_of_an_earlier_build_is_read_again() {
+        let f = folder().with_extension("earlier");
+        let _ = std::fs::remove_file(&f);
+        { let mut s = Store::open(&f).unwrap(); s.save(&[rec("albums", "x", 5, "al")], 9).unwrap(); s.done().unwrap(); s.db.pragma_update(None, "user_version", 0).unwrap(); }
+        let mut s = Store::open(&f).unwrap();
+        assert_eq!((s.cursor(), s.count(), s.whole()), (0, 1, false));
+        s.save(&[], 9).unwrap(); s.done().unwrap();
+        drop(s);
+        let s = Store::open(&f).unwrap();
+        assert_eq!((s.cursor(), s.whole()), (9, true), "only once");
+        std::fs::remove_file(f).unwrap();
     }
     #[test] fn a_damaged_copy_is_started_again() {
         let d = folder().with_extension("damaged");

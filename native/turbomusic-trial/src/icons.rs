@@ -6,6 +6,9 @@ pub const PLAY: &str = "*M6 3 20 12 6 21z";
 pub const PAUSE: &str = "*M15 4h2a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-2a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z|*M7 4h2a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z";
 pub const NEXT: &str = "*M5 4 15 12 5 20z|M19 5V19";
 pub const BACK: &str = "*M19 20 9 12 19 4z|M5 19V5";
+pub const QUIET: &str = "M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z|M16 9a5 5 0 0 1 0 6";
+/// Lucide's sliders, lying
+pub const SETTINGS: &str = "M20 7h-9|M14 17H5|M20 17a3 3 0 1 1-6 0a3 3 0 1 1 6 0z|M10 7a3 3 0 1 1-6 0a3 3 0 1 1 6 0z";
 pub const VOLUME: &str = "M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z|M16 9a5 5 0 0 1 0 6|M19.364 18.364a9 9 0 0 0 0-12.728";
 pub const MUTED: &str = "M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z|M22 9 16 15|M16 9 22 15";
 pub const QUEUE: &str = "M21 15V6|M18.5 18a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z|M12 12H3|M16 6H3|M12 18H3";
@@ -20,7 +23,6 @@ pub const CHECK: &str = "M20 6 9 17l-5-5";
 pub const GRIP: &str = "*M10 12a1 1 0 1 1-2 0a1 1 0 1 1 2 0z|*M10 5a1 1 0 1 1-2 0a1 1 0 1 1 2 0z|*M10 19a1 1 0 1 1-2 0a1 1 0 1 1 2 0z|*M16 12a1 1 0 1 1-2 0a1 1 0 1 1 2 0z|*M16 5a1 1 0 1 1-2 0a1 1 0 1 1 2 0z|*M16 19a1 1 0 1 1-2 0a1 1 0 1 1 2 0z";
 pub const PLAY_NEXT: &str = "M16 12H3|M16 18H3|M10 6H3|M21 18V8a2 2 0 0 0-2-2h-5|m16 8-2-2 2-2";
 pub const PLAY_LAST: &str = "M16 12H3|M16 6H3|M10 18H3|M21 6v10a2 2 0 0 1-2 2h-5|m16 16-2 2 2 2";
-pub const PLUG: &str = "M12 22v-5|M9 8V2|M15 8V2|M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z";
 pub const REMOVE: &str = "M3 6h18|M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6|M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2|M10 11V17|M14 11V17";
 pub const SONGS: &str = "M9 18V5l12-2v13|M9 18a3 3 0 1 1-6 0a3 3 0 1 1 6 0z|M21 16a3 3 0 1 1-6 0a3 3 0 1 1 6 0z";
 pub const LYRICS: &str = "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z|M8 12a2 2 0 0 0 2-2V8H8|M14 12a2 2 0 0 0 2-2V8h-2";
@@ -122,23 +124,37 @@ pub fn draw(p: &Painter, icon: &str, rect: Rect, ink: Color32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: [&str; 24] = [SONGS, LYRICS, LIST, PLAY, PAUSE, NEXT, BACK, VOLUME, MUTED, QUEUE, SOUND, SEARCH, CLOSE, LEFT, SHUFFLE, MORE, SORT, CHECK, GRIP, PLAY_NEXT, PLAY_LAST, PLUG, REMOVE, DISC];
-    /// how far the drawn lines reach outside the icon's box, in points, at the worst of many places
-    fn outside(icon: &str, side: f32) -> f32 {
+    const ALL: [&str; 25] = [QUIET, SETTINGS, SONGS, LYRICS, LIST, PLAY, PAUSE, NEXT, BACK, VOLUME, MUTED, QUEUE, SOUND, SEARCH, CLOSE, LEFT, SHUFFLE, MORE, SORT, CHECK, GRIP, PLAY_NEXT, PLAY_LAST, REMOVE, DISC];
+    /// How far what is drawn strays from the icon's own lines, beyond their thickness and soft edge, in points, at the worst of many places.
+    fn strays(icon: &str, side: f32) -> (f32, String) {
         let ctx = egui::Context::default();
-        let mut worst = 0f32;
-        for i in 0..60 {
+        let mut worst = (0f32, String::new());
+        let lines: Vec<(Vec<Pos2>, bool)> = icon.split('|').flat_map(|d| path(d.trim_start_matches('*'))).collect();
+        for i in 0..50 {
             // places as scrolling gives them: any fraction, near and far from the corner
-            let at = pos2(37.0 + i as f32 * 23.37, 911.3 - i as f32 * 14.813);
+            let at = pos2(37.0 + i as f32 * 29.37, 911.3 - i as f32 * 17.4813);
             let r = Rect::from_min_size(at, egui::Vec2::splat(side));
+            let s = side / 24.0;
             let out = ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1600.0, 1000.0))), ..Default::default() }, |ui| draw(ui.painter(), icon, r, Color32::WHITE));
             let shapes = out.shapes.clone();
-            for scale in [1.0, 1.2, 1.5, 2.0] { for p in ctx.tessellate(shapes.clone(), scale) { if let egui::epaint::Primitive::Mesh(m) = p.primitive { for v in m.vertices { let b = r; worst = worst.max((b.min.x - v.pos.x).max(b.min.y - v.pos.y).max(v.pos.x - b.max.x).max(v.pos.y - b.max.y)); } } } }
+            for scale in [1.0, 1.2, 1.5, 2.0] { for p in ctx.tessellate(shapes.clone(), scale) { if let egui::epaint::Primitive::Mesh(m) = p.primitive { for v in m.vertices {
+                let near = lines.iter().flat_map(|(l, closed)| (0..(l.len() - usize::from(!closed)).max(1)).map(move |i| (l[i], l[(i + 1) % l.len()]))).map(|(a, b)| {
+                    let (a, b) = (r.min + a.to_vec2() * s, r.min + b.to_vec2() * s);
+                    let d = b - a; let t = ((v.pos - a).dot(d) / d.length_sq().max(1e-9)).clamp(0.0, 1.0);
+                    v.pos.distance(a + d * t)
+                }).fold(f32::MAX, f32::min);
+                // a line's corner reaches further than the line: up to 1.5 times its half here
+                let o = near - s * 1.5 - 1.5;
+                if o > worst.0 { worst = (o, format!("{:?} at {at:?}, scale {scale}", (v.pos - r.min) / s)); }
+            } } } }
             out.drop_without_applying_deltas();
         }
         worst
     }
     #[test] fn no_icon_has_spikes() {
-        for icon in ALL { for side in [10.0, 14.0, 17.5, 18.0, 21.0, 24.0, 45.12, 51.2, 57.6, 83.0] { let o = outside(icon, side); assert!(o < side * 0.03 + 1.2, "{icon} at {side}: {o}"); } }
+        let mut bad = Vec::new();
+        for icon in ALL { for n in 0..90 { let side = 10.0 + n as f32 * 0.2371; let o = strays(icon, side); if o.0 > side * 0.05 + 0.6 { bad.push((o.0, side, &icon[..icon.len().min(24)], o.1)); } } }
+        bad.sort_by(|a, b| b.0.total_cmp(&a.0));
+        assert!(bad.is_empty(), "{} cases, the worst: {:#?}", bad.len(), &bad[..bad.len().min(12)]);
     }
 }
