@@ -28,7 +28,7 @@ jobs:
         run: |
           sudo apt-get install -y ./out/*.deb
           mkdir -p shots
-          turbomusic-egui-trial --steps "wait 1; png shots/grid.png; click 330,200; wait 1; click 330,265; wait 1; png shots/album.png; say" | tee shots/say.txt
+          turbomusic-egui-trial --steps "wait 1; png shots/grid.png; click 330,200; wait 1; click 432,278; sleep 1; png shots/album.png; say" | tee shots/say.txt
           grep -q 'playing true' shots/say.txt
           (timeout 15 xvfb-run -a dbus-run-session turbomusic-egui-trial --times || true) | tee shots/times.txt
           grep -q 'library on the screen' shots/times.txt
