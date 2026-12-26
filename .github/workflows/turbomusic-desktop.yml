@@ -1,0 +1,111 @@
+# TurboMusic's native desktop app (source: TurboNZL/turbomusic, native/desktop): build it, do the whole move from the released Electron app on a fresh machine,
+# and with `release` in native/turbomusic-desktop/BUILD publish a test build of it under its own name (TurboMusic Next) as a prerelease of this repository.
+name: TurboMusic desktop app
+on:
+  push:
+    branches: [claude/turbomusic-desktop]
+    paths: ['native/turbomusic-desktop/BUILD', '.github/workflows/turbomusic-desktop.yml']
+permissions:
+  contents: write
+concurrency: { group: turbomusic-desktop, cancel-in-progress: true }
+jobs:
+  build:
+    runs-on: ubuntu-22.04 # the older glibc, so that it also starts on older systems
+    outputs: { release: '${{ steps.what.outputs.release }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - id: what
+        run: |
+          echo "ref=$(sed -n 1p native/turbomusic-desktop/BUILD)" >> "$GITHUB_OUTPUT"
+          echo "release=$(sed -n 2p native/turbomusic-desktop/BUILD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with: { repository: TurboNZL/turbomusic, ref: '${{ steps.what.outputs.ref }}', path: music }
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            music/native/target
+          key: tm-desktop-${{ hashFiles('music/native/Cargo.lock') }}-${{ github.run_number }}
+          restore-keys: tm-desktop-${{ hashFiles('music/native/Cargo.lock') }}-
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq libasound2-dev pkg-config cmake mesa-vulkan-drivers
+      - name: AppImage's tool
+        run: |
+          curl -sSfL -o /tmp/tool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage && chmod +x /tmp/tool
+          mkdir -p ~/bin && printf '#!/bin/sh\nexec /tmp/tool --appimage-extract-and-run "$@"\n' > ~/bin/appimagetool && chmod +x ~/bin/appimagetool && echo ~/bin >> "$GITHUB_PATH"
+      - name: Tests
+        working-directory: music/native
+        run: cargo test --locked --profile desktop -p turbomusic-desktop
+      - name: The test build, under its own name
+        working-directory: music/native
+        env: { TM_NAME: turbomusic-next, TM_TITLE: TurboMusic Next, TM_VERSION: '0.2.${{ github.run_number }}', TM_FEED: 'https://github.com/${{ github.repository }}/releases/download/turbomusic-desktop-updates/native-linux.yml' }
+        run: |
+          cargo build --locked --profile desktop -p turbomusic-desktop
+          desktop/scripts/pack.sh $TM_VERSION deb; desktop/scripts/pack.sh $TM_VERSION appimage
+          desktop/scripts/pack.sh $TM_VERSION feed https://github.com/${{ github.repository }}/releases/download/turbomusic-desktop-${{ github.run_number }} desktop/out/native-linux.yml
+          cat desktop/out/native-linux.yml; mkdir -p ~/next ~/move; mv desktop/out/* ~/next/
+      - name: Two builds under the real name, for the move
+        working-directory: music/native
+        env: { TM_NAME: turbomusic, TM_TITLE: TurboMusic, TM_FEED: 'http://127.0.0.1:47555/native-linux.yml' }
+        run: |
+          for n in 902 903; do
+            export TM_VERSION=2026.12.$n
+            cargo build --locked --profile desktop -p turbomusic-desktop
+            desktop/scripts/pack.sh $TM_VERSION deb; desktop/scripts/pack.sh $TM_VERSION appimage
+            for e in deb AppImage; do mv desktop/out/turbomusic-$TM_VERSION.$e ~/move/native-$n.$e; done
+          done
+          ls -l ~/move ~/next
+      - uses: actions/upload-artifact@v4
+        with: { name: next, path: ~/next }
+      - uses: actions/upload-artifact@v4
+        with: { name: move, path: ~/move }
+  move:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - id: what
+        run: echo "ref=$(sed -n 1p native/turbomusic-desktop/BUILD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with: { repository: TurboNZL/turbomusic, ref: '${{ steps.what.outputs.ref }}', path: music }
+      - uses: actions/download-artifact@v4
+        with: { name: move, path: files }
+      - uses: pnpm/action-setup@v4
+        with: { version: 10 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq mesa-vulkan-drivers xvfb dbus-x11 ffmpeg libfuse2t64
+      - name: The Electron app of now, with its updates on this machine
+        working-directory: music
+        run: |
+          pnpm install --ignore-scripts --filter @turbomusic/web --filter @turbomusic/core --filter @turbomusic/server --filter @turbomusic/electron
+          sed -i 's#`https://github.com/${REPO.owner}/${REPO.repo}/releases/download/updates`#"http://127.0.0.1:47555"#' apps/electron/src/updater.ts && grep -c 127.0.0.1:47555 apps/electron/src/updater.ts
+          (cd apps/electron && npm pkg set version=2026.12.901)
+          pnpm --filter @turbomusic/electron run dist --publish never > ../dist.log 2>&1 || { tail -40 ../dist.log; exit 1; }
+          for e in deb AppImage; do mv apps/electron/release/turbomusic-2026.12.901.$e ../files/bridge.$e; done
+      - name: The released app
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: gh release download v2026.12.166 -R TurboNZL/turbomusic -p turbomusic-2026.12.166.deb -O files/old.deb && ls -l files
+      - name: The move
+        run: |
+          mkdir -p shots; export FILES=$PWD/files SHOTS=$PWD/shots
+          Xvfb :88 -screen 0 1400x900x24 >/dev/null 2>&1 & sleep 2
+          DISPLAY=:88 dbus-run-session -- node music/native/desktop/ci/move.mjs || { tail -60 shots/log.txt; exit 1; }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots, path: shots }
+  release:
+    needs: [build, move]
+    if: needs.build.outputs.release == 'release'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: next, path: out }
+      - env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          mv out/native-linux.yml .
+          gh release create turbomusic-desktop-${{ github.run_number }} out/* -R "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" --title "TurboMusic Next 0.2.${{ github.run_number }} (Linux test)" \
+            --notes "TurboMusic's native desktop app, to try beside the one you have: it installs next to it under its own name (.deb, or the .AppImage) and brings itself up to date. Connect it with a pairing code. It plays from your server and saves likes, dislikes and memories; ranking, stats, playlists, notes, editing, imports, offline songs, the play history and Discord are not in it yet."
+          gh release view turbomusic-desktop-updates -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create turbomusic-desktop-updates -R "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" --title "TurboMusic Next: list of updates" --notes "The file the installed test builds read to find updates. Nothing to download here."
+          gh release upload turbomusic-desktop-updates native-linux.yml -R "$GITHUB_REPOSITORY" --clobber
