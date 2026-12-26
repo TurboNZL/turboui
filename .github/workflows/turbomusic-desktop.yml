@@ -62,7 +62,7 @@ jobs:
   move:
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 85
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
       - id: what
@@ -91,7 +91,7 @@ jobs:
         run: |
           mkdir -p shots; export FILES=$PWD/files SHOTS=$PWD/shots
           Xvfb :88 -screen 0 1400x900x24 >/dev/null 2>&1 & sleep 2
-          TM_TRIES=20 DISPLAY=:88 dbus-run-session -- node music/native/desktop/ci/move.mjs || { tail -60 shots/log.txt; exit 1; }
+          TM_TRIES=4 DISPLAY=:88 dbus-run-session -- node music/native/desktop/ci/move.mjs || { tail -60 shots/log.txt; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: shots, path: shots }
