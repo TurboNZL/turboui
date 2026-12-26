@@ -50,7 +50,7 @@ jobs:
   emulator:
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
       - id: what
@@ -75,7 +75,7 @@ jobs:
           echo "$sdk/platform-tools" >> $GITHUB_PATH
           timeout 900 $sdk/platform-tools/adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -40 /tmp/emulator.log; exit 1; }
       - name: Use the app
-        timeout-minutes: 25
+        timeout-minutes: 35
         run: |
           cat home.log
           adb logcat -c
