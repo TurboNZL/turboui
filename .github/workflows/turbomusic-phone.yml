@@ -1,0 +1,98 @@
+# TurboMusic's native phone app (source: TurboNZL/turbomusic, apps/phone): build, use it on an emulator, and with `release` in native/turbomusic-phone/BUILD
+# publish the APK as a prerelease of this repository.
+name: TurboMusic phone app
+on:
+  push:
+    branches: [claude/turbomusic-phone]
+    paths: ['native/turbomusic-phone/BUILD', '.github/workflows/turbomusic-phone.yml']
+permissions:
+  contents: write
+concurrency: { group: turbomusic-phone, cancel-in-progress: true }
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    outputs: { release: '${{ steps.what.outputs.release }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - id: what
+        run: |
+          echo "ref=$(sed -n 1p native/turbomusic-phone/BUILD)" >> "$GITHUB_OUTPUT"
+          echo "release=$(sed -n 2p native/turbomusic-phone/BUILD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with: { repository: TurboNZL/turbomusic, ref: '${{ steps.what.outputs.ref }}', path: music }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '9.9.4', cache-read-only: false }
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/cargo-ndk
+            music/native/target
+          key: tm-phone-${{ hashFiles('music/native/Cargo.lock') }}-${{ github.run_number }}
+          restore-keys: tm-phone-${{ hashFiles('music/native/Cargo.lock') }}-
+      - name: The core
+        working-directory: music/native
+        run: |
+          rustup target add aarch64-linux-android x86_64-linux-android
+          command -v cargo-ndk || cargo install cargo-ndk --locked
+          export ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME
+          cargo ndk -t arm64-v8a -t x86_64 -P 29 -o ../apps/phone/app/src/main/jniLibs build --locked --profile phone -p turbomusic-phone
+          ls -lR ../apps/phone/app/src/main/jniLibs
+      - name: The app
+        run: |
+          gradle -p music/apps/phone :kit:testDebugUnitTest :app:assembleRelease -PappVersion=0.1.${{ github.run_number }} --console=plain
+          mkdir -p out && cp music/apps/phone/app/build/outputs/apk/release/app-release.apk out/app.apk && cp music/apps/phone/app/build/outputs/mapping/release/mapping.txt out/ && ls -l out
+      - uses: actions/upload-artifact@v4
+        with: { name: apk, path: out }
+  emulator:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - id: what
+        run: echo "ref=$(sed -n 1p native/turbomusic-phone/BUILD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with: { repository: TurboNZL/turbomusic, ref: '${{ steps.what.outputs.ref }}', path: music }
+      - uses: actions/download-artifact@v4
+        with: { name: apk, path: out }
+      - name: A made-up home
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          nohup python3 music/apps/phone/ci/home.py > home.log 2>&1 &
+      - name: Start an Android 14 emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          sdk=$ANDROID_HOME
+          export ANDROID_AVD_HOME=$HOME/avd && mkdir -p $ANDROID_AVD_HOME
+          yes | $sdk/cmdline-tools/latest/bin/sdkmanager "emulator" "platform-tools" "system-images;android-34;google_apis;x86_64" >/dev/null
+          echo no | $sdk/cmdline-tools/latest/bin/avdmanager create avd -n test -k "system-images;android-34;google_apis;x86_64" -d pixel_6
+          $sdk/emulator/emulator -avd test -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect >/tmp/emulator.log 2>&1 &
+          echo "$sdk/platform-tools" >> $GITHUB_PATH
+          timeout 900 $sdk/platform-tools/adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -40 /tmp/emulator.log; exit 1; }
+      - name: Use the app
+        timeout-minutes: 25
+        run: |
+          cat home.log
+          adb logcat -c
+          python3 music/apps/phone/ci/drive.py || { adb logcat -d | grep -E 'AndroidRuntime|FATAL|TurboMusic|turbomusic|panicked|RustStd' | tail -80; exit 1; }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots, path: shots }
+  release:
+    needs: [build, emulator]
+    if: needs.build.outputs.release == 'release'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: apk, path: out }
+      - env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          v=0.1.${{ github.run_number }}
+          mv out/app.apk turbomusic-next-$v-android.apk
+          gh release create turbomusic-phone-${{ github.run_number }} turbomusic-next-$v-android.apk -R "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" --title "TurboMusic next $v (Android test)" \
+            --notes "TurboMusic's native phone app, to try beside the one you have: it installs next to it under its own name. Pair it with the code from Settings, Pair a device. It writes nothing to your library but the history of what you play."
