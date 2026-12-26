@@ -51,6 +51,9 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix: { gpu: [swiftshader_indirect, swangle_indirect] }
     steps:
       - uses: actions/checkout@v4
       - id: what
@@ -71,7 +74,7 @@ jobs:
           export ANDROID_AVD_HOME=$HOME/avd && mkdir -p $ANDROID_AVD_HOME
           yes | $sdk/cmdline-tools/latest/bin/sdkmanager "emulator" "platform-tools" "system-images;android-34;google_apis;x86_64" >/dev/null
           echo no | $sdk/cmdline-tools/latest/bin/avdmanager create avd -n test -k "system-images;android-34;google_apis;x86_64" -d pixel_6
-          $sdk/emulator/emulator -avd test -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect >/tmp/emulator.log 2>&1 &
+          $sdk/emulator/emulator -avd test -no-window -no-audio -no-boot-anim -gpu ${{ matrix.gpu }} >/tmp/emulator.log 2>&1 &
           echo "$sdk/platform-tools" >> $GITHUB_PATH
           timeout 900 $sdk/platform-tools/adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -40 /tmp/emulator.log; exit 1; }
       - name: Use the app
@@ -79,10 +82,10 @@ jobs:
         run: |
           cat home.log
           adb logcat -c
-          python3 music/apps/phone/ci/drive.py || { tail -50 /tmp/emulator.log; timeout 40 adb logcat -d | grep -E 'AndroidRuntime|FATAL|TurboMusic|turbomusic|panicked|RustStd' | tail -80; exit 1; }
+          python3 music/apps/phone/ci/drive.py || { pgrep -a qemu-system | cut -c1-120 || echo 'the emulator is gone'; free -m; uptime; sudo dmesg | tail -15; tail -50 /tmp/emulator.log; timeout 40 adb logcat -d | grep -E 'AndroidRuntime|FATAL|TurboMusic|turbomusic|panicked|RustStd' | tail -80; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: shots, path: shots }
+        with: { name: "${{ matrix.gpu == 'swiftshader_indirect' && 'shots' || 'shots-angle' }}", path: shots }
   release:
     needs: [build, emulator]
     if: needs.build.outputs.release == 'release'
