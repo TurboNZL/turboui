@@ -79,7 +79,7 @@ jobs:
         run: |
           cat home.log
           adb logcat -c
-          python3 music/apps/phone/ci/drive.py || { adb logcat -d | grep -E 'AndroidRuntime|FATAL|TurboMusic|turbomusic|panicked|RustStd' | tail -80; exit 1; }
+          python3 music/apps/phone/ci/drive.py || { tail -50 /tmp/emulator.log; timeout 40 adb logcat -d | grep -E 'AndroidRuntime|FATAL|TurboMusic|turbomusic|panicked|RustStd' | tail -80; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: shots, path: shots }
