@@ -27,6 +27,11 @@ pub const REMOVE: &str = "M3 6h18|M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6|M8 6V4c0
 pub const SONGS: &str = "M9 18V5l12-2v13|M9 18a3 3 0 1 1-6 0a3 3 0 1 1 6 0z|M21 16a3 3 0 1 1-6 0a3 3 0 1 1 6 0z";
 pub const LYRICS: &str = "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z|M8 12a2 2 0 0 0 2-2V8H8|M14 12a2 2 0 0 0 2-2V8h-2";
 pub const LIST: &str = "M3 12h.01|M3 18h.01|M3 6h.01|M8 12h13|M8 18h13|M8 6h13";
+pub const THUMB_UP: &str = "M7 10v12|M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z";
+pub const THUMB_DOWN: &str = "M17 14V2|M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z";
+pub const PLUS: &str = "M5 12h14|M12 5v14";
+pub const MINUS: &str = "M5 12h14";
+pub const LIBRARY: &str = "m16 6 4 14|M12 6v14|M8 8v12|M4 4v16";
 pub const DISC: &str = "M22 12a10 10 0 1 1-20 0a10 10 0 1 1 20 0z|M14 12a2 2 0 1 1-4 0a2 2 0 1 1 4 0z";
 
 struct Reader<'a> { b: &'a [u8], i: usize }
@@ -124,7 +129,7 @@ pub fn draw(p: &Painter, icon: &str, rect: Rect, ink: Color32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: [&str; 25] = [QUIET, SETTINGS, SONGS, LYRICS, LIST, PLAY, PAUSE, NEXT, BACK, VOLUME, MUTED, QUEUE, SOUND, SEARCH, CLOSE, LEFT, SHUFFLE, MORE, SORT, CHECK, GRIP, PLAY_NEXT, PLAY_LAST, REMOVE, DISC];
+    const ALL: [&str; 30] = [THUMB_UP, THUMB_DOWN, PLUS, MINUS, LIBRARY, QUIET, SETTINGS, SONGS, LYRICS, LIST, PLAY, PAUSE, NEXT, BACK, VOLUME, MUTED, QUEUE, SOUND, SEARCH, CLOSE, LEFT, SHUFFLE, MORE, SORT, CHECK, GRIP, PLAY_NEXT, PLAY_LAST, REMOVE, DISC];
     /// How far what is drawn strays from the icon's own lines, beyond their thickness and soft edge, in points, at the worst of many places.
     fn strays(icon: &str, side: f32) -> (f32, String) {
         let ctx = egui::Context::default();

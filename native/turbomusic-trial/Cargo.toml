@@ -9,7 +9,8 @@ publish = false
 [workspace]
 
 [dependencies]
-turbomusic-core = { git = "https://github.com/TurboNZL/turbomusic", rev = "5dd17c4" }
+turbomusic-core = { git = "https://github.com/TurboNZL/turbomusic", rev = "cfc3636" }
+turbomusic-client = { git = "https://github.com/TurboNZL/turbomusic", rev = "cfc3636" }
 serde_json = "1"
 egui = "0.38.1"
 egui-wgpu = "0.38.1"

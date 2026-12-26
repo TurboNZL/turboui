@@ -14,6 +14,9 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use turbomusic_core::library::{Library, Tables, filters, sort};
+use turbomusic_client::lineup::Lineup;
+pub use turbomusic_client::lineup::Part;
+use turbomusic_core::library::lineups;
 use turbomusic_core::queue::{self, Rule, Source, State};
 use turbomusic_core::sync::{self, Record};
 
@@ -37,7 +40,7 @@ fn save(file: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 #[derive(Clone, PartialEq)]
-pub struct Settings { pub volume: f32, pub crossfade: f64, pub bands: Bands, pub sort: String, pub down: bool, /** the same for the page of songs */ pub song_sort: String, pub song_down: bool, /** "desktop", "full" or "less" */ pub motion: String, pub zoom: f32, pub palette: String, pub server: Option<Server> }
+pub struct Settings { pub volume: f32, pub crossfade: f64, pub bands: Bands, pub sort: String, pub down: bool, /** the same for the page of songs */ pub song_sort: String, pub song_down: bool, /** "desktop", "full" or "less" */ pub motion: String, pub zoom: f32, pub palette: String, /** the pages in the dock, in their order */ pub dock: Vec<String>, /** which page of the library was open last */ pub sub: String, pub server: Option<Server> }
 impl Settings {
     fn file() -> PathBuf { folder("XDG_CONFIG_HOME", ".config").join("settings.json") }
     fn read() -> Settings {
@@ -45,10 +48,10 @@ impl Settings {
         let n = |k: &str, or: f64, lo: f64, hi: f64| v[k].as_f64().unwrap_or(or).clamp(lo, hi);
         let mut bands = [0.0; 10];
         for (i, b) in bands.iter_mut().enumerate() { *b = v["bands"][i].as_f64().unwrap_or(0.0).clamp(-12.0, 12.0) as f32; }
-        Settings { volume: n("volume", 0.8, 0.0, 1.0) as f32, crossfade: n("crossfade", 0.0, 0.0, 12.0), bands, sort: v["sort"].as_str().unwrap_or("released").into(), down: v["down"].as_bool().unwrap_or(true), song_sort: v["songSort"].as_str().unwrap_or("rating").into(), song_down: v["songDown"].as_bool().unwrap_or(true), motion: v["motion"].as_str().unwrap_or("desktop").into(), zoom: n("zoom", 1.0, 0.5, 2.5) as f32, palette: v["palette"].as_str().unwrap_or("purple").into(), server: Server::read(&v["server"]) }
+        Settings { volume: n("volume", 0.8, 0.0, 1.0) as f32, crossfade: n("crossfade", 0.0, 0.0, 12.0), bands, sort: v["sort"].as_str().unwrap_or("released").into(), down: v["down"].as_bool().unwrap_or(true), song_sort: v["songSort"].as_str().unwrap_or("rating").into(), song_down: v["songDown"].as_bool().unwrap_or(true), motion: v["motion"].as_str().unwrap_or("desktop").into(), zoom: n("zoom", 1.0, 0.5, 2.5) as f32, palette: v["palette"].as_str().unwrap_or("purple").into(), dock: v["dock"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect()).unwrap_or_else(dock), sub: v["sub"].as_str().unwrap_or("albums").into(), server: Server::read(&v["server"]) }
     }
     fn write(&self) {
-        let v = json!({ "volume": self.volume, "crossfade": self.crossfade, "bands": self.bands, "sort": self.sort, "down": self.down, "songSort": self.song_sort, "songDown": self.song_down, "motion": self.motion, "zoom": self.zoom, "palette": self.palette, "server": self.server.as_ref().map(Server::json) });
+        let v = json!({ "volume": self.volume, "crossfade": self.crossfade, "bands": self.bands, "sort": self.sort, "down": self.down, "songSort": self.song_sort, "songDown": self.song_down, "motion": self.motion, "zoom": self.zoom, "palette": self.palette, "dock": self.dock, "sub": self.sub, "server": self.server.as_ref().map(Server::json) });
         if let Err(e) = save(&Settings::file(), v.to_string().as_bytes()) { eprintln!("settings: {e}"); }
     }
 }
@@ -225,13 +228,16 @@ fn keep_up(server: Server, file: PathBuf, me: u64, live: Arc<AtomicU64>, tx: Sen
 
 struct Next { key: u64, state: State, source: Option<Source> }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Part { User, List }
+/// What was pressed for a song in this run.
+#[derive(Clone, Copy, Default)]
+pub struct Mark { pub thumbs: u32, pub last: i8, pub memories: i32 }
 
 pub struct App {
     pub lib: Arc<Library>, rules: Vec<Rule>, pub ready: bool, pub status: String, /** the library is on its way for the first time */ pub reading: bool, pub notice: Option<(String, f64)>,
     pub set: Settings, saved: Settings, dirty_since: Option<f64>, keep: bool,
-    pub state: State, pub source: Source, history: Vec<String>,
+    /** the queue, by the rules every app has */ pub line: Lineup, seen: Option<Arc<Vec<lineups::Lineup>>>,
+    /// thumbs (up and down counted, and the last one) and memories given here: nothing is sent, so they last until the app closes
+    marks: std::collections::HashMap<String, Mark>,
     pub player: Player, playing: u64, next: Option<Next>, keys: u64, began: bool, pub over: bool,
     pub covers: Covers, client: Option<Client>,
     live: Arc<AtomicU64>, tx: Sender<News>, rx: Receiver<News>, wake: Wake,
@@ -252,7 +258,7 @@ impl App {
         player.bands(set.bands);
         let covers = Covers::new(ctx, folder("XDG_CACHE_HOME", ".cache").join("covers"));
         let dice = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64) | 1;
-        let mut me = App { lib: Arc::new(Library::build(Tables::default())), rules: Vec::new(), ready: false, status: String::new(), reading: false, notice: None, saved: set.clone(), set, dirty_since: None, keep, state: State::default(), source: Source { kind: "album".into(), id: None }, history: Vec::new(), player, playing: 0, next: None, keys: 0, began: false, over: true, covers, client: None, live: Arc::new(AtomicU64::new(0)), tx, rx, book: Book::new(wake.clone()), wake, dice, version: 0 };
+        let mut me = App { lib: Arc::new(Library::build(Tables::default())), rules: Vec::new(), ready: false, status: String::new(), reading: false, notice: None, saved: set.clone(), set, dirty_since: None, keep, line: Lineup::default(), seen: None, marks: Default::default(), player, playing: 0, next: None, keys: 0, began: false, over: true, covers, client: None, live: Arc::new(AtomicU64::new(0)), tx, rx, book: Book::new(wake.clone()), wake, dice, version: 0 };
         me.connect(me.set.server.clone());
         me
     }
@@ -261,7 +267,8 @@ impl App {
     pub fn connect(&mut self, server: Option<Server>) {
         let me = self.live.fetch_add(1, Relaxed) + 1;
         self.player.stop();
-        (self.state, self.history, self.next, self.playing, self.over) = (State::default(), Vec::new(), None, 0, true);
+        (self.line, self.seen, self.next, self.playing, self.over) = (Lineup::default(), None, None, 0, true);
+        self.marks.clear();
         self.client = server.clone().map(Client::new);
         self.covers.client(self.client.clone());
         self.book.clear();
@@ -281,11 +288,12 @@ impl App {
         let old = std::mem::replace(&mut self.lib, Arc::new(lib));
         // letting go of a large one takes a while
         let _ = std::thread::Builder::new().name("old library".into()).spawn(move || drop(old));
-        self.rules = rules; self.ready = true; self.version += 1; }
+        self.rules = rules; self.ready = true; self.version += 1;
+        let lib = self.lib.clone();
+        self.line.tidy(&lib); self.seen = None; }
 
     fn key(&mut self) -> u64 { self.keys += 1; self.keys }
-    fn chance(&mut self) -> f64 { self.dice ^= self.dice << 13; self.dice ^= self.dice >> 7; self.dice ^= self.dice << 17; (self.dice >> 11) as f64 / (1u64 << 53) as f64 }
-    pub fn say(&mut self, s: impl Into<String>) { self.notice = Some((s.into(), -1.0)); (self.wake)(); }
+pub fn say(&mut self, s: impl Into<String>) { self.notice = Some((s.into(), -1.0)); (self.wake)(); }
 
     pub fn can_play(&self, id: &str) -> bool { self.lib.track(id).is_some_and(|t| t.file.is_some()) }
     fn song(&mut self, id: &str) -> Option<Song> {
@@ -294,7 +302,7 @@ impl App {
         Some(Song { key: self.key(), open: Box::new(move || match client { Some(c) => Ok(Box::new(c.stream(&file)?)), None => demo::song(&file) }) })
     }
     fn begin(&mut self, id: &str) {
-        self.next = None;
+        (self.next, self.seen) = (None, None);
         let Some(song) = self.song(id) else { return };
         (self.playing, self.began, self.over) = (song.key, false, false);
         self.player.play(song, 0.0);
@@ -302,16 +310,17 @@ impl App {
     }
     /// Works out what comes after this song and hands it to the player, so that it can follow without a gap.
     fn prepare(&mut self) {
+        self.seen = None;
         if self.over { return; }
-        let (mut s, mut source) = (self.state.clone(), None);
+        let (mut s, mut source) = (self.line.state.clone(), None);
         loop {
-            let (n, carried) = queue::advance(&s, &self.rules, Some(source.as_ref().map_or(&self.source.kind, |c: &Source| &c.kind)));
+            let (n, carried) = queue::advance(&s, &self.rules, Some(source.as_ref().map_or(&self.line.source.kind, |c: &Source| &c.kind)));
             s = n;
             if carried.is_some() { source = carried; }
             match &s.current_id { None => { self.next = None; self.player.next(None); return; } Some(id) if self.can_play(id) => break, _ => {} }
         }
-        let (Some(from), Some(to)) = (self.state.current_id.clone(), s.current_id.clone()) else { return };
-        let f = queue::crossfade(&self.rules, &from, &to, self.set.crossfade, Some(&self.source.kind));
+        let (Some(from), Some(to)) = (self.line.state.current_id.clone(), s.current_id.clone()) else { return };
+        let f = queue::crossfade(&self.rules, &from, &to, self.set.crossfade, Some(&self.line.source.kind));
         let fade = Fade { seconds: f.seconds, shift: f.shift, fade_out: f.fade_out, fade_in: f.fade_in };
         // the same song as before: only its fade can have changed
         let kept = self.next.as_ref().filter(|n| n.state.current_id == s.current_id).map(|n| n.key);
@@ -321,9 +330,9 @@ impl App {
         self.player.next(Some((song, fade)));
     }
     fn arrive(&mut self, n: Next) {
-        self.history = queue::push_history(&self.history, self.state.current_id.as_deref(), 200);
-        if let Some(s) = n.source { self.source = s; }
-        self.state = n.state;
+        self.line.history = queue::push_history(&self.line.history, self.line.state.current_id.as_deref(), 200);
+        if let Some(s) = n.source { self.line.source = s; }
+        self.line.state = n.state;
         (self.playing, self.began) = (n.key, true);
         self.prepare();
     }
@@ -341,9 +350,9 @@ impl App {
                 let t = n.state.current_id.as_deref().and_then(|i| self.lib.track(i)).map_or(String::new(), |t| t.title.clone());
                 self.say(format!("{t}: {why}"));
                 // it is passed over: what follows it follows this one
-                let cur = self.state.current_id.clone();
-                if let Some(s) = n.source { self.source = s; }
-                self.state = State { current_id: cur, ..n.state };
+                let cur = self.line.state.current_id.clone();
+                if let Some(s) = n.source { self.line.source = s; }
+                self.line.state = State { current_id: cur, ..n.state };
                 self.prepare();
             }
         }
@@ -365,11 +374,11 @@ impl App {
     pub fn unsaved(&self) -> bool { self.dirty_since.is_some() }
 
     pub fn title(&self) -> String { self.current().map_or(String::new(), |t| t.title.clone()) }
-    pub fn current(&self) -> Option<&turbomusic_core::library::Track> { self.lib.track(self.state.current_id.as_deref()?) }
+    pub fn current(&self) -> Option<&turbomusic_core::library::Track> { self.lib.track(self.line.state.current_id.as_deref()?) }
     /// The words of the song that plays, asked for when they are not here. None: on their way.
     pub fn words(&mut self, now: f64, h: &Heard) -> Option<Arc<Words>> {
         let lib = self.lib.clone();
-        let t = lib.track(self.state.current_id.as_deref()?)?;
+        let t = lib.track(self.line.state.current_id.as_deref()?)?;
         if self.client.is_none() { let w = demo::words(&t.id); if self.book.get(&t.id, now, || None).is_none() { self.book.put(&t.id, w, now); } }
         let client = self.client.clone();
         // the length helps to find the right recording: it is known a moment after the song starts
@@ -380,21 +389,24 @@ impl App {
 
     // ---- what the buttons do
     pub fn play_list(&mut self, list: &[String], at: Option<&str>, source: Source, shuffled: bool) {
-        let mut ids: Vec<String> = list.iter().filter(|i| self.can_play(i)).cloned().collect();
-        if ids.is_empty() { return self.say("None of these songs has a sound file"); }
-        if shuffled { let mut rolls: Vec<f64> = (0..ids.len()).map(|_| self.chance()).collect(); ids = queue::shuffle(&ids, &self.rules, || rolls.pop().unwrap_or(0.0)); }
-        let first = at.filter(|a| ids.iter().any(|i| i == a)).map_or(ids[0].clone(), str::to_owned);
-        self.history = queue::push_history(&self.history, self.state.current_id.as_deref(), 200);
-        self.state = queue::play_list(&self.state, &self.source, &first, &ids, &source, &self.rules, false);
-        self.source = source;
-        self.begin(&first);
+        let (lib, rules) = (self.lib.clone(), self.rules.clone());
+        let mut dice = self.dice;
+        let mut chance = || roll(&mut dice);
+        let ok = self.line.play(&lib, &rules, list, at, source, false, if shuffled { Some(&mut chance) } else { None });
+        self.dice = dice;
+        if !ok { return self.say("None of these songs has a sound file"); }
+        if let Some(id) = self.line.state.current_id.clone() { self.begin(&id); }
     }
     pub fn play_album(&mut self, album: &str, at: Option<&str>, shuffled: bool) { if let Some(a) = self.lib.clone().album(album) { self.play_list(&a.track_ids, at, Source { kind: "album".into(), id: Some(album.into()) }, shuffled); } }
-    pub fn play_next(&mut self, ids: &[String]) { let ids: Vec<String> = ids.iter().filter(|i| self.can_play(i)).cloned().collect(); if ids.is_empty() { return self.say("There is no sound file for this"); } self.state.user.splice(0..0, ids); self.queued("Plays next"); }
-    pub fn play_last(&mut self, ids: &[String]) { for id in ids { if self.can_play(id) { self.state = queue::play_last(&self.state, id, None); } } self.queued("Added to the end of the queue"); }
-    fn queued(&mut self, s: &str) { if self.over && self.state.current_id.is_none() { let (st, src) = queue::advance(&self.state, &self.rules, None); self.state = st; if let Some(s) = src { self.source = s; } if let Some(id) = self.state.current_id.clone() { self.begin(&id); } } else { self.say(s); self.prepare(); } }
+    /// `from`: what they come from, "Album: X". None: each from its own album.
+    pub fn enqueue(&mut self, ids: &[String], from: Option<&str>, first: bool) {
+        if !ids.iter().any(|i| self.can_play(i)) { return self.say("There is no sound file for this"); }
+        let (lib, rules) = (self.lib.clone(), self.rules.clone());
+        let woke = if first { self.line.next(&lib, &rules, ids, from) } else { self.line.last(&lib, &rules, ids, from) };
+        if woke { if let Some(id) = self.line.state.current_id.clone() { self.begin(&id); } } else { self.say(if first { "Plays next" } else { "Plays last" }); self.prepare(); }
+    }
     pub fn toggle(&mut self) {
-        if self.over { if let Some(id) = self.state.current_id.clone() { self.begin(&id); } return; }
+        if self.over { if let Some(id) = self.line.state.current_id.clone() { self.begin(&id); } return; }
         let p = !self.player.paused();
         self.player.pause(p);
     }
@@ -402,15 +414,15 @@ impl App {
     pub fn skip(&mut self) {
         let Some(n) = self.next.take() else { self.player.stop(); self.over = true; return };
         let id = n.state.current_id.clone();
-        self.history = queue::push_history(&self.history, self.state.current_id.as_deref(), 200);
-        if let Some(s) = n.source { self.source = s; }
-        self.state = n.state;
+        self.line.history = queue::push_history(&self.line.history, self.line.state.current_id.as_deref(), 200);
+        if let Some(s) = n.source { self.line.source = s; }
+        self.line.state = n.state;
         if let Some(id) = id { self.begin(&id); }
     }
     pub fn back(&mut self) {
         if !self.over && self.player.heard().pos > 3.0 { return self.player.seek(0.0); }
-        let kind = self.source.kind.clone();
-        match queue::back(&self.state, &self.history, &self.rules, Some(&kind)) { Some((s, h)) => { (self.state, self.history) = (s, h); if let Some(id) = self.state.current_id.clone() { self.begin(&id); } } None => if self.over { self.toggle(); } else { self.player.seek(0.0); } }
+        let kind = self.line.source.kind.clone();
+        match queue::back(&self.line.state, &self.line.history, &self.rules, Some(&kind)) { Some((s, h)) => { (self.line.state, self.line.history) = (s, h); if let Some(id) = self.line.state.current_id.clone() { self.begin(&id); } } None => if self.over { self.toggle(); } else { self.player.seek(0.0); } }
     }
     pub fn seek(&mut self, at: f64) { if !self.over { self.player.seek(at.max(0.0)); } }
     pub fn volume(&mut self, v: f32) { self.set.volume = v; self.player.volume(loud(v)); }
@@ -418,27 +430,20 @@ impl App {
     pub fn crossfade(&mut self, s: f64) { self.set.crossfade = s; self.prepare(); }
 
     // ---- the queue
-    fn part(&mut self, p: Part) -> &mut Vec<String> { match p { Part::User => &mut self.state.user, Part::List => &mut self.state.active } }
-    pub fn shift(&mut self, from: (Part, usize), to: (Part, usize)) {
-        if from.1 >= self.part(from.0).len() { return; }
-        let id = self.part(from.0).remove(from.1);
-        let at = if from.0 == to.0 && to.1 > from.1 { to.1 - 1 } else { to.1 };
-        let list = self.part(to.0);
-        let at = at.min(list.len());
-        list.insert(at, id);
-        self.prepare();
-    }
-    pub fn drop_from_queue(&mut self, p: Part, i: usize) { if i < self.part(p).len() { self.part(p).remove(i); self.prepare(); } }
-    pub fn jump(&mut self, p: Part, i: usize) {
-        if i >= self.part(p).len() { return; }
-        let id = self.part(p)[i].clone();
-        self.history = queue::push_history(&self.history, self.state.current_id.as_deref(), 200);
-        // a song you queued is taken out alone; one further down its list leaves the ones before it behind
-        match p { Part::User => { self.state.user.remove(i); } Part::List => { self.state.active.drain(..=i); } }
-        self.state.current_id = Some(id.clone());
-        self.begin(&id);
-    }
-    pub fn mix_rest(&mut self) { let mut rolls: Vec<f64> = (0..self.state.active.len()).map(|_| self.chance()).collect(); self.state.active = queue::shuffle(&self.state.active, &self.rules, || rolls.pop().unwrap_or(0.0)); self.prepare(); }
+    /// Every lineup, in the order they play.
+    pub fn lineups(&mut self) -> Arc<Vec<lineups::Lineup>> { let (line, lib) = (&self.line, &self.lib); self.seen.get_or_insert_with(|| Arc::new(line.lineups(lib))).clone() }
+    /// `to` counts without the song itself.
+    pub fn shift(&mut self, from: (Part, usize), to: (Part, usize)) { let lib = self.lib.clone(); self.line.shift(&lib, from, to); self.prepare(); }
+    pub fn clear(&mut self, p: Part, from: usize, count: usize) { self.line.clear(p, from, count); self.prepare(); }
+    pub fn jump(&mut self, p: Part, i: usize) { let rules = self.rules.clone(); if self.line.jump(&rules, p, i) && let Some(id) = self.line.state.current_id.clone() { self.begin(&id); } }
+    pub fn mix(&mut self, p: Part, from: usize, count: usize) { let (rules, mut dice) = (self.rules.clone(), self.dice); self.line.mix(&rules, p, from, count, &mut || roll(&mut dice)); self.dice = dice; self.prepare(); }
+
+    // ---- thumbs and memories
+    pub fn mark(&self, id: &str) -> Mark { self.marks.get(id).copied().unwrap_or_default() }
+    pub fn memories(&self, id: &str) -> i64 { (self.lib.track(id).map_or(0.0, |t| t.memories()) as i64 + self.mark(id).memories as i64).max(0) }
+    pub fn thumb(&mut self, id: &str, up: bool) { let m = self.marks.entry(id.into()).or_default(); m.thumbs += 1; m.last = if up { 1 } else { -1 }; self.unkept(); }
+    pub fn remember(&mut self, id: &str, by: i32) { if by < 0 && self.memories(id) < 1 { return; } self.marks.entry(id.into()).or_default().memories += by; self.unkept(); }
+    fn unkept(&mut self) { self.say("This try-out only reads your library: thumbs and memories are not saved"); }
 
     // ---- lists
     /// The albums to show, best answer of the core for these words, and the songs that match (none without words).
@@ -458,7 +463,9 @@ impl App {
         (sort::albums(lib, albums.clone(), &self.set.sort, self.set.down).map(ids).unwrap_or_else(|| ids(albums)), songs)
     }
 }
-impl Settings { fn read_defaults() -> Settings { Settings { volume: 0.8, crossfade: 0.0, bands: [0.0; 10], sort: "released".into(), down: true, song_sort: "rating".into(), song_down: true, motion: "desktop".into(), zoom: 1.0, palette: "purple".into(), server: None } } }
+impl Settings { fn read_defaults() -> Settings { Settings { volume: 0.8, crossfade: 0.0, bands: [0.0; 10], sort: "released".into(), down: true, song_sort: "rating".into(), song_down: true, motion: "desktop".into(), zoom: 1.0, palette: "purple".into(), dock: dock(), sub: "albums".into(), server: None } } }
+fn dock() -> Vec<String> { ["library", "settings"].map(String::from).into() }
+fn roll(dice: &mut u64) -> f64 { *dice ^= *dice << 13; *dice ^= *dice >> 7; *dice ^= *dice << 17; (*dice >> 11) as f64 / (1u64 << 53) as f64 }
 /// a slider's middle sounds half as loud
 fn loud(v: f32) -> f32 { v * v }
 
@@ -483,13 +490,13 @@ mod tests {
     #[test] fn songs_follow_each_other() {
         let mut a = app();
         a.play_album("album-0", Some("demo-0-4"), false);
-        wait(&mut a, 5.0, |a, h| h.key != 0 && a.state.current_id.as_deref() == Some("demo-0-4"));
+        wait(&mut a, 5.0, |a, h| h.key != 0 && a.line.state.current_id.as_deref() == Some("demo-0-4"));
         a.seek(11.0);
-        wait(&mut a, 6.0, |a, h| a.state.current_id.as_deref() == Some("demo-0-5") && h.pos > 0.1);
+        wait(&mut a, 6.0, |a, h| a.line.state.current_id.as_deref() == Some("demo-0-5") && h.pos > 0.1);
         a.back(); // less than 3 s in: the song before
-        wait(&mut a, 5.0, |a, h| a.state.current_id.as_deref() == Some("demo-0-4") && h.key == a.playing);
+        wait(&mut a, 5.0, |a, h| a.line.state.current_id.as_deref() == Some("demo-0-4") && h.key == a.playing);
         a.skip();
-        wait(&mut a, 5.0, |a, h| a.state.current_id.as_deref() == Some("demo-0-5") && h.key == a.playing);
+        wait(&mut a, 5.0, |a, h| a.line.state.current_id.as_deref() == Some("demo-0-5") && h.key == a.playing);
         a.seek(11.5);
         wait(&mut a, 6.0, |a, _| a.over);
         a.toggle();
@@ -498,18 +505,18 @@ mod tests {
     #[test] fn the_queue() {
         let mut a = app();
         a.play_album("album-2", None, false);
-        a.play_next(&["demo-3-0".into()]);
-        a.play_last(&["demo-4-0".into()]);
-        assert_eq!(a.state.user, ["demo-3-0"]);
-        a.shift((Part::List, 0), (Part::List, 3));
-        assert_eq!(a.state.active, ["demo-2-2", "demo-2-3", "demo-2-1", "demo-2-4"]);
+        a.enqueue(&["demo-3-0".into()], None, true);
+        a.enqueue(&["demo-4-0".into()], None, false);
+        assert_eq!(a.line.state.user, ["demo-3-0"]);
+        a.shift((Part::List, 0), (Part::List, 2));
+        assert_eq!(a.line.state.active, ["demo-2-2", "demo-2-3", "demo-2-1", "demo-2-4"]);
         a.shift((Part::List, 2), (Part::User, 0));
-        assert_eq!(a.state.user, ["demo-2-1", "demo-3-0"]);
+        assert_eq!(a.line.state.user, ["demo-2-1", "demo-3-0"]);
         a.jump(Part::List, 1);
-        assert_eq!((a.state.current_id.as_deref(), a.state.active.len()), (Some("demo-2-3"), 1));
+        assert_eq!((a.line.state.current_id.as_deref(), a.line.state.active.len()), (Some("demo-2-3"), 1));
         a.play_album("album-5", None, true);
-        assert_eq!(a.state.user, ["demo-2-1", "demo-3-0"]);
-        assert_eq!(a.state.active.len(), 3);
+        assert_eq!(a.line.state.user, ["demo-2-1", "demo-3-0"]);
+        assert_eq!(a.line.state.active.len(), 3);
     }
     /// A server with records in the order they changed. `faults` says what goes wrong with the first answers.
     #[derive(Clone, Copy, PartialEq, Debug)]

@@ -123,7 +123,7 @@ impl Shot {
             "png" => self.png(rest),
             "tree" => self.tree(rest),
             "open" => println!("{}", self.view.open()),
-            "say" => { let h = self.app.player.heard(); println!("{:?} at {:.2} of {:.1}, playing {}, queue {:?} + {:?}, status {:?}, notice {:?}\n{}\n{}", self.app.title(), h.pos, h.length, self.app.playing(), self.app.state.user, self.app.state.active, self.app.status, self.app.notice, self.view.open(), crate::times::lines().join("\n")); }
+            "say" => { let h = self.app.player.heard(); println!("{:?} at {:.2} of {:.1}, playing {}, queue {:?} + {:?}, status {:?}, notice {:?}\n{}\n{}", self.app.title(), h.pos, h.length, self.app.playing(), self.app.line.state.user, self.app.line.state.active, self.app.status, self.app.notice, self.view.open(), crate::times::lines().join("\n")); }
             _ => panic!("no step called {word}"),
         }
     }

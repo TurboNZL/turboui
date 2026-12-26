@@ -12,9 +12,10 @@ pub struct Tab { pub icon: &'static str, pub label: &'static str }
 
 /// `value`: where the lens is, counted in tabs. `wanted`: where it goes. `down`: it is big, under a press or on its way.
 #[derive(Default)]
-pub struct Dock { value: Spring, wanted: f32, down: bool, held: Option<Held>, press: Spring, wide: Spring, high: Spring, speed: Spring, lit: Spring, pull: Spring, ready: bool }
+pub struct Dock { value: Spring, wanted: f32, down: bool, held: Option<Held>, press: Spring, wide: Spring, high: Spring, speed: Spring, lit: Spring, pull: Spring, ready: bool, /** it was held: somebody wants to choose its pages */ pub asked: bool, /** until the finger that did that is gone */ deaf: bool }
 /// `off`: how far the middle of the lens is from the pointer; `x`: where the pointer was
-struct Held { off: f32, x: f32 }
+struct Held { off: f32, x: f32, /** where and when it began; none once it has moved */ still: Option<(f32, f64)> }
+const HOLD: f64 = 0.5;
 
 /// Compose's EaseOut
 fn ease_out(x: f32) -> f32 { (x * std::f32::consts::FRAC_PI_2).sin() }
@@ -25,7 +26,7 @@ impl Dock {
         let ctx = ui.ctx();
         let n = tabs.len();
         let each = (r.width() - 8.0) / n as f32;
-        let last = (n - 1) as f32;
+        let last = (n - 1).max(1) as f32;
         if !self.ready { self.ready = true; self.value = Spring::at(at as f32); self.wanted = at as f32; (self.wide, self.high) = (Spring::at(1.0), Spring::at(1.0)); }
         let mut out = None;
         // each page has a name and a place for the keyboard and a screen reader; the bar over them takes the pointer
@@ -39,10 +40,14 @@ impl Dock {
         }
         let q = ui.interact(r, Id::unique("dock bar"), Sense::drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
         let pointer = ctx.input(|i| i.pointer.interact_pos());
-        if let (true, Some(p)) = (q.is_pointer_button_down_on() && ctx.input(|i| i.pointer.primary_down()), pointer) {
+        let now = ctx.input(|i| i.time);
+        if self.deaf && !ctx.input(|i| i.pointer.any_down()) { self.deaf = false; }
+        if q.contains_pointer() && ctx.input(|i| i.pointer.secondary_clicked()) { self.asked = true; }
+        if self.held.as_ref().and_then(|h| h.still).is_some_and(|s| now - s.1 > HOLD) { (self.held, self.deaf, self.asked, self.wanted, self.down) = (None, true, true, at as f32, true); }
+        if let (true, Some(p)) = (!self.deaf && q.is_pointer_button_down_on() && ctx.input(|i| i.pointer.primary_down()), pointer) {
             let finger = (p.x - r.left() - 4.0) / each - 0.5;
-            if self.held.is_none() { let d = self.value.x - finger; self.held = Some(Held { off: if d.abs() <= 0.5 { d } else { 0.0 }, x: p.x }); self.down = true; }
-            if let Some(h) = &mut self.held { self.wanted = (finger + h.off).clamp(0.0, last); self.pull.x += p.x - h.x; h.x = p.x; }
+            if self.held.is_none() { let d = self.value.x - finger; self.held = Some(Held { off: if d.abs() <= 0.5 { d } else { 0.0 }, x: p.x, still: Some((p.x, now)) }); self.down = true; }
+            if let Some(h) = &mut self.held { self.wanted = (finger + h.off).clamp(0.0, last); self.pull.x += p.x - h.x; h.x = p.x; if h.still.is_some_and(|s| (s.0 - p.x).abs() > 6.0) { h.still = None; } else if h.still.is_some() { ctx.request_repaint(); } }
         } else if self.held.take().is_some() {
             self.wanted = self.wanted.round();
             // also a press on the page that is open: it goes back to its start
