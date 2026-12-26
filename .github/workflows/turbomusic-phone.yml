@@ -98,4 +98,4 @@ jobs:
           v=0.1.${{ github.run_number }}
           mv out/app.apk turbomusic-next-$v-android.apk
           gh release create turbomusic-phone-${{ github.run_number }} turbomusic-next-$v-android.apk -R "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" --title "TurboMusic next $v (Android test)" \
-            --notes "TurboMusic's native phone app, to try beside the one you have: it installs next to it under its own name. Pair it with the code from Settings, Pair a device. It writes nothing to your library but the history of what you play."
+            --notes "TurboMusic's native phone app, to try beside the one you have: it installs next to it under its own name. Pair it with the code from Settings, Pair a device. To your library it writes only the history of what you play, and the thumbs and memories you give. It was tried in an emulator, not yet on a real phone or in a car. Ranking, stats, notes, editing and imports are not in it yet."
