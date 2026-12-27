@@ -46,7 +46,7 @@ jobs:
           cat desktop/out/native-linux.yml; mkdir -p ~/next ~/move; mv desktop/out/* ~/next/
       - name: Two builds under the real name, for the move
         working-directory: music/native
-        env: { TM_NAME: turbomusic, TM_TITLE: TurboMusic, TM_FEED: 'http://127.0.0.1:47555/native-linux.yml' }
+        env: { TM_NAME: turbomusic, TM_TITLE: TurboMusic, TM_FEED: 'http://127.0.0.1:47555/native-deb-linux.yml' }
         run: |
           for n in 902 903; do
             export TM_VERSION=2026.12.$n
@@ -81,9 +81,9 @@ jobs:
         run: |
           pnpm install --ignore-scripts --filter @turbomusic/web --filter @turbomusic/core --filter @turbomusic/server --filter @turbomusic/electron
           sed -i 's#`https://github.com/${REPO.owner}/${REPO.repo}/releases/download/updates`#"http://127.0.0.1:47555"#' apps/electron/src/updater.ts && grep -c 127.0.0.1:47555 apps/electron/src/updater.ts
-          (cd apps/electron && npm pkg set version=2026.12.901)
+          (cd apps/electron && npm pkg set version=2026.12.902)
           pnpm --filter @turbomusic/electron run dist --publish never > ../dist.log 2>&1 || { tail -40 ../dist.log; exit 1; }
-          for e in deb AppImage; do mv apps/electron/release/turbomusic-2026.12.901.$e ../files/bridge.$e; done
+          for e in deb AppImage; do mv apps/electron/release/turbomusic-2026.12.902.$e ../files/bridge.$e; done
       - name: The released app
         env: { GH_TOKEN: '${{ github.token }}' }
         run: gh release download v2026.12.166 -R TurboNZL/turbomusic -p turbomusic-2026.12.166.deb -O files/old.deb && ls -l files
@@ -91,7 +91,7 @@ jobs:
         run: |
           mkdir -p shots; export FILES=$PWD/files SHOTS=$PWD/shots
           Xvfb :88 -screen 0 1400x900x24 >/dev/null 2>&1 & sleep 2
-          TM_TRIES=4 DISPLAY=:88 dbus-run-session -- node music/native/desktop/ci/move.mjs || { tail -60 shots/log.txt; exit 1; }
+          DISPLAY=:88 dbus-run-session -- node music/native/desktop/ci/move.mjs || { tail -60 shots/log.txt; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: shots, path: shots }
