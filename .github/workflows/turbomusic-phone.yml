@@ -33,6 +33,9 @@ jobs:
             music/native/target
           key: tm-phone-${{ hashFiles('music/native/Cargo.lock') }}-${{ github.run_number }}
           restore-keys: tm-phone-${{ hashFiles('music/native/Cargo.lock') }}-
+      - name: The core's own checks, with the parity table and the names in the app
+        working-directory: music/native
+        run: cargo test --locked --release -p turbomusic-client -p turbomusic-phone
       - name: The core
         working-directory: music/native
         run: |
