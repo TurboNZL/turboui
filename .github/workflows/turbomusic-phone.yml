@@ -101,10 +101,10 @@ jobs:
           v=0.1.${{ github.run_number }}
           mv out/app.apk turbomusic-next-$v-android.apk
           curl -fsSLO https://raw.githubusercontent.com/TurboNZL/turbosuite-app/main/scripts/tryout-json.sh
-          bash tryout-json.sh turbomusic-next-$v-android.apk turbomusic TurboMusic "native app $v" "A first Rank page, leaning to your thumb (Settings, Look, Thumb)." > tryout.json
+          bash tryout-json.sh turbomusic-next-$v-android.apk turbomusic TurboMusic "native app $v" "Rank: tap a cover to hear it, This one to vote. Take back your answers in Settings, Library." > tryout.json
           cat tryout.json
       - env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           v=0.1.${{ github.run_number }}
           gh release create turbomusic-phone-${{ github.run_number }} turbomusic-next-$v-android.apk tryout.json -R "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" --title "TurboMusic next $v (Android test)" \
-            --notes "TurboMusic's native phone app, to try beside the one you have: it installs next to it under its own name. Pair it with the code from Settings, Pair a device. To your library it writes only the history of what you play, and the thumbs and memories you give. New: a first Rank page, where two songs lean to your right or left thumb, or stand in the middle (Settings, Look, Thumb). If you have changed your dock, hold it to add Rank. It was tried in an emulator, not yet on a real phone or in a car; sending a report from the phone was not tried. Rank's other modes and swipes, stats, notes, editing and imports are not in it yet."
+            --notes "TurboMusic's native phone app, to try beside the one you have: it installs next to it under its own name. Pair it with the code from Settings, Pair a device. To your library it writes the history of what you play, and your thumbs, memories and votes (This one, on Rank and Home, is a real vote). New on Rank: a tap anywhere on a cover plays it and only This one votes; both songs are fetched beforehand; Undo goes back through your answers; your last answers show above the pair when there is room; Settings, Library can take back every answer given in this app. It was tried in an emulator, not yet on a real phone or in a car; sending a report from the phone was not tried. Rank's other modes and swipes, stats, notes, editing and imports are not in it yet."
