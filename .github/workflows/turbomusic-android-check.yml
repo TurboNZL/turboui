@@ -1,0 +1,29 @@
+# Compiles TurboMusic's two Android apps at a commit (line 1 of native/turbomusic-android-check/REF). Publishes and keeps nothing.
+name: TurboMusic Android compile check
+on:
+  push:
+    branches: [claude/turbomusic-phone]
+    paths: ['native/turbomusic-android-check/REF', '.github/workflows/turbomusic-android-check.yml']
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { app: apps/android, java: 17, gradle: '8.9', tasks: ':app:assembleRelease' }
+          - { app: apps/phone, java: 21, gradle: '9.9.4', tasks: ':app:compileReleaseKotlin :app:lintVitalRelease' }
+    steps:
+      - uses: actions/checkout@v4
+      - id: what
+        run: echo "ref=$(sed -n 1p native/turbomusic-android-check/REF)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with: { repository: TurboNZL/turbomusic, ref: '${{ steps.what.outputs.ref }}', path: music }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '${{ matrix.java }}' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '${{ matrix.gradle }}' }
+      - run: gradle -p music/${{ matrix.app }} ${{ matrix.tasks }} --console=plain
