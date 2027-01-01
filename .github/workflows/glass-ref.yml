@@ -1,0 +1,47 @@
+name: glass reference
+on:
+  push:
+    branches: [claude/glass-ref]
+    paths: [glass-ref/**, .github/workflows/glass-ref.yml]
+permissions:
+  contents: read
+jobs:
+  shoot:
+    # a standard runner: free on a public repository. Never a "-large" or "-xlarge" one, those are billed.
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Project
+        run: brew install xcodegen && cd glass-ref && xcodegen
+      - name: Simulator
+        run: |
+          id=$(xcrun simctl list devices available -j | python3 -c 'import json,sys
+          d=json.load(sys.stdin)["devices"]
+          for rt in sorted((k for k in d if "iOS-2" in k), reverse=True):
+              for x in d[rt]:
+                  if x["name"].startswith("iPhone") and "Pro" in x["name"] and "Max" not in x["name"]:
+                      print(x["udid"]); sys.exit()')
+          test -n "$id"
+          echo "UDID=$id" >> "$GITHUB_ENV"
+          xcrun simctl boot "$id" && xcrun simctl bootstatus "$id"
+          xcrun simctl list devices booted
+      - name: Build
+        run: cd glass-ref && xcodebuild build-for-testing -project GlassRef.xcodeproj -scheme GlassRef -destination "id=$UDID" -derivedDataPath build -quiet
+      - name: Tour, dark and light
+        run: |
+          cd glass-ref && mkdir -p out
+          for mode in dark light; do
+            xcrun simctl ui "$UDID" appearance $mode
+            xcrun simctl io "$UDID" recordVideo --codec=h264 --force "out/$mode.mp4" & rec=$!
+            xcodebuild test-without-building -project GlassRef.xcodeproj -scheme GlassRef -destination "id=$UDID" -derivedDataPath build -resultBundlePath "build/$mode.xcresult" -quiet || echo "::warning::tour failed in $mode"
+            kill -INT $rec; wait $rec || true
+            xcrun xcresulttool export attachments --path "build/$mode.xcresult" --output-path "out/$mode" || true
+          done
+          ls -R out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: glass-ref
+          path: glass-ref/out
+          retention-days: 1

@@ -1,0 +1,29 @@
+name: GlassRef
+options:
+  bundleIdPrefix: turbonzl.glassref
+  deploymentTarget:
+    iOS: "26.0"
+targets:
+  GlassRef:
+    type: application
+    platform: iOS
+    sources: [App]
+    settings:
+      GENERATE_INFOPLIST_FILE: YES
+      INFOPLIST_KEY_UILaunchScreen_Generation: YES
+  GlassRefUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    settings:
+      GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      - target: GlassRef
+schemes:
+  GlassRef:
+    build:
+      targets:
+        GlassRef: all
+        GlassRefUITests: [test]
+    test:
+      targets: [GlassRefUITests]
